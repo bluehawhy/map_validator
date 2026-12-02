@@ -154,8 +154,8 @@ def group_line_segments(
                     for member in members)
         ]
         if matches:
-            # Prefer the group with the closest aligned member and the
-            # largest projected overlap, instead of merging whole groups.
+            # Prefer the closest aligned group; a bridging segment may join
+            # multiple groups only when all cross-members remain collinear.
             _, selected = min(
                 matches,
                 key=lambda item: min(
@@ -165,6 +165,13 @@ def group_line_segments(
                 ),
             )
             selected.append(segment)
+            for _, other in matches:
+                if other is selected:
+                    continue
+                if all(_aligned(a, b, angle_tolerance_deg, perpendicular_tolerance_px)
+                       for a in selected for b in other):
+                    selected.extend(other)
+                    groups.remove(other)
         else:
             groups.append([segment])
 

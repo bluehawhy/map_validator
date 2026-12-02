@@ -1021,7 +1021,11 @@ class MainWindow(QMainWindow):
             self._individual_overlay_path = (
                 Path(result["folder"]) / result["input_tool_overlay"]
             )
-            self.individual_controls.set_overlay(self._individual_overlay_path)
+            debug_name = result.get("input_tool_debug")
+            self.individual_controls.set_overlay(
+                self._individual_overlay_path,
+                debug_path=Path(result["folder"]) / debug_name if debug_name else None,
+            )
             focus_path = (
                 Path(result["folder"])
                 / result.get("input_tool_focus", result["input_tool_overlay"])
@@ -1056,8 +1060,8 @@ class MainWindow(QMainWindow):
             groups = stop.get("line_groups", [])
             omitted = int(stop.get("omitted_segments", 0) or 0)
             candidate_label = (
-                f"선 후보 {len(candidates)}개 표시 / 총 {len(candidates) + omitted}개"
-                if omitted else f"선 후보 {len(candidates)}개"
+                f"원시 선 조각 {len(candidates)}개 보존 / 총 {len(candidates) + omitted}개"
+                if omitted else f"원시 선 조각 {len(candidates)}개"
             )
             grouping_label = (
                 f"선 그룹 후보 {len(groups)}개 / {candidate_label}"
@@ -1065,7 +1069,7 @@ class MainWindow(QMainWindow):
                 else f"표시된 선 그룹 {len(groups)}개 / {candidate_label} (일부만 그룹화)"
             )
             white_status = (
-                f"화살표 A {len(arrow_items)}개 · 흰색 W {white_raw.get('shown_segments', 0)}개 · 분류 보류"
+                f"화살표 A {len(arrow_items)}개 · 흰색 WG {white_raw.get('group_count', 0)}개 · 분류 보류"
                 if white_raw is not None else
                 f"실선 L {len(lane_points)}개 · 점선 D {len(dashed_points)}개"
             )
@@ -1124,12 +1128,7 @@ class MainWindow(QMainWindow):
                 )
             if omitted:
                 details.append(f"※ 선 조각 {omitted}개는 표시 상한(24개) 때문에 생략됨")
-            for i, candidate in enumerate(candidates, 1):
-                details.append(
-                    f"  {candidate.get('candidate_id', f'S{i}')}. 좌표 "
-                    f"{candidate['endpoints']} 길이 {candidate['length_px']}px "
-                    f"그룹 {candidate.get('group_id', '미할당')}"
-                )
+            details.append("원시 S 선분은 디버그 이미지와 분석 JSON에서 확인할 수 있습니다.")
             details.append("── 노란 중앙선 포인트 후보 (C) ──")
             details.append(
                 f"중앙선: {center_line.get('reason', '판단 보류')}"
@@ -1264,7 +1263,7 @@ class MainWindow(QMainWindow):
                         f"· 마스킹 {item.get('mask_bbox')} (여유 {item.get('mask_margin_px', 0)}px)"
                     )
             if white_raw is not None:
-                details.append("── 흰색 선 조각 W (UI 문자·화살표 제외 후 · 미분류) ──")
+                details.append("── 흰색 선 그룹 WG (UI 문자·화살표 제외 후 · 미분류) ──")
                 if original_white is not None:
                     details.append(
                         f"원본 W {original_white.get('total_segments', 0)}개 → "
@@ -1282,19 +1281,20 @@ class MainWindow(QMainWindow):
                     f"{white_raw.get('rejected_mask_overlap_segments', 0)}개"
                 )
                 details.append(
-                    f"원시 선 조각 {white_raw.get('shown_segments', 0)}/"
-                    f"{white_raw.get('total_segments', 0)}개 "
+                    f"원시 선 조각 {white_raw.get('total_segments', 0)}개 → "
+                    f"대표 그룹 {white_raw.get('group_count', 0)}개 "
                     f"(실선·점선·기타 오브젝트 미분류)"
                 )
                 details.append(
                     f"검출 조건: {white_raw.get('detection_rules', '미확인')}"
                 )
-                for item in white_raw.get("line_candidates", []):
+                for item in white_raw.get("line_groups", []):
                     details.append(
-                        f"  {item['candidate_id']}: 포인트 {item['point']}px · "
-                        f"방향 {item['orientation']} ({item['angle_deg']:.1f}°) · "
-                        f"길이 {item['length_px']:.1f}px · 좌표 {item['endpoints']}"
+                        f"  {item['group_id']}: 방향 {item['orientation']} "
+                        f"({item['angle_deg']:.1f}°) · 길이 {item['length_px']:.1f}px "
+                        f"· 좌표 {item['endpoints']} · {item['member_count']}조각"
                     )
+                details.append("원시 W 선분은 디버그 이미지와 분석 JSON에 보존됩니다.")
                 if white_raw.get("omitted_segments", 0):
                     details.append(
                         f"※ 흰색 원시 조각 {white_raw['omitted_segments']}개 표시 생략"
@@ -1349,6 +1349,7 @@ class MainWindow(QMainWindow):
                 f"원본: {result['input_tool_image']}",
                 f"근거: {result['input_tool_overlay']}",
                 f"후보 미리보기: {result.get('input_tool_focus', '없음')}",
+                f"원시 선분 디버그: {result.get('input_tool_debug', '없음')}",
                 f"보고서: individual_analysis.json",
             ])
             self.individual_details.setPlainText("\n".join(details))

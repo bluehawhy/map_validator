@@ -138,6 +138,7 @@ def capture_and_analyze(
     raw_path = target_dir / f"input_tool_r{revision:03d}.png"
     overlay_path = target_dir / f"input_tool_r{revision:03d}_overlay.png"
     focus_path = target_dir / f"input_tool_r{revision:03d}_focus.png"
+    debug_path = target_dir / f"input_tool_r{revision:03d}_debug.png"
     if existing_revision is None:
         ok, encoded_frame = cv2.imencode(".png", input_tool_image)
         if not ok:
@@ -330,9 +331,9 @@ def capture_and_analyze(
         white_markings.get("rejected_mask_overlap_segments", 0),
     )
     APP_LOG.info(
-        "[개별촬영][흰색원시후보] W조각=%s 표시=%s 생략=%s ROI=%s 분류=%s",
+        "[개별촬영][흰색후보] W조각=%s WG그룹=%s 생략=%s ROI=%s 분류=%s",
         white_markings.get("total_segments", 0),
-        white_markings.get("shown_segments", 0),
+        white_markings.get("group_count", 0),
         white_markings.get("omitted_segments", 0),
         white_markings.get("roi"),
         white_markings.get("classification_status"),
@@ -348,7 +349,34 @@ def capture_and_analyze(
     finally:
         overlay_temp.unlink(missing_ok=True)
 
-    # A magnified ROI preview lets the inspector identify S1..SN in the UI,
+    # Separate debug evidence retains raw Hough fragments and their IDs.
+    debug = overlay.copy()
+    for finding, color in ((stop_line, (0, 255, 255)),
+                           (center_line, (255, 190, 0)),
+                           (white_markings, (205, 75, 245))):
+        for segment in finding.get("line_candidates", []):
+            a, b = segment["endpoints"]
+            pa, pb = tuple(round(v) for v in a), tuple(round(v) for v in b)
+            cv2.line(debug, pa, pb, color, 1, cv2.LINE_AA)
+            px, py = round((a[0] + b[0]) / 2), round((a[1] + b[1]) / 2)
+            label = segment["candidate_id"]
+            (tw, th), baseline = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, .37, 1)
+            tx = max(2, min(px + 4, debug.shape[1] - tw - 3))
+            ty = max(th + 2, min(py - 3, debug.shape[0] - baseline - 2))
+            cv2.putText(debug, label, (tx, ty), cv2.FONT_HERSHEY_SIMPLEX,
+                        .37, color, 1, cv2.LINE_AA)
+    ok, encoded_debug = cv2.imencode(".png", debug)
+    if not ok:
+        raise RuntimeError("원시 선분 디버그 이미지 PNG 인코딩에 실패했습니다.")
+    debug_temp = debug_path.with_suffix(".png.tmp")
+    try:
+        with debug_temp.open("xb") as stream:
+            stream.write(encoded_debug.tobytes())
+        os.replace(debug_temp, debug_path)
+    finally:
+        debug_temp.unlink(missing_ok=True)
+
+    # A magnified ROI preview shows the final group candidates in the UI,
     # while the original and full-size overlay remain immutable.
     roi = scan_bounds
     if roi and len(roi) == 4:
@@ -382,6 +410,7 @@ def capture_and_analyze(
         "input_tool_image": raw_path.relative_to(folder).as_posix(),
         "input_tool_overlay": overlay_path.relative_to(folder).as_posix(),
         "input_tool_focus": focus_path.relative_to(folder).as_posix(),
+        "input_tool_debug": debug_path.relative_to(folder).as_posix(),
         "red_marker": marker,
         "location": {
             "reference": "input_tool_current_position_red_marker",
@@ -422,7 +451,8 @@ def capture_and_analyze(
         "review_regions": {
             "stop_line_S_G": {
                 "roi": stop_line.get("roi"),
-                "candidate_count": len(stop_line.get("line_candidates", [])),
+                "candidate_count": len(stop_line.get("line_groups", [])),
+                "raw_segment_count": len(stop_line.get("line_candidates", [])),
                 "group_count": len(stop_line.get("line_groups", [])),
                 "border": "STOP ROI (orange)",
             },
@@ -438,7 +468,8 @@ def capture_and_analyze(
             },
             "white_W": {
                 "roi": white_markings.get("roi"),
-                "candidate_count": len(white_markings.get("line_candidates", [])),
+                "candidate_count": len(white_markings.get("line_groups", [])),
+                "raw_segment_count": len(white_markings.get("line_candidates", [])),
                 "border": "none (internal combined search)",
             },
             "guidance_U": {
