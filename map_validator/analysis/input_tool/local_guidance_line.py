@@ -11,6 +11,7 @@ import numpy as np
 
 from ..findings import unknown
 from .blue_palette import blue_palette, blue_color_mask
+from .candidate_rgb import component_rgb_diagnostics
 
 
 def _unknown(reason: str, kind: str) -> dict:
@@ -164,6 +165,10 @@ def _connected_groups(
             "original_color_pixels": int(cv2.countNonZero(
                 cv2.bitwise_and(mask[y:y+h, x:x+w], component)
             )),
+            "rgb_analysis": component_rgb_diagnostics(
+                image, component, mask[y:y+h, x:x+w],
+                (x0+x, y0+y), list(settings["colors"][name]["rgb"]),
+            ),
             "_contours": contours, "_origin": (x0+x, y0+y),
         })
     candidates.sort(key=lambda item: (item["bbox"][1], item["bbox"][0]))

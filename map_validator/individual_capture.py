@@ -32,6 +32,7 @@ from .analysis.input_tool.local_road_arrow import (
 from .analysis.input_tool.red_marker import find_red_marker
 from .individual_capture_index import list_individual_capture_files
 from .individual_evidence import build_overlay_candidates
+from .analysis.input_tool.candidate_rgb import attach_candidate_rgb_diagnostics
 from .stage_types import validate_case_id
 
 MANIFEST = "individual_capture.json"
@@ -422,6 +423,9 @@ def capture_and_analyze(
             "추정하지 않습니다. 정지선 S/G·중앙선 C·유도선 U·진입 경로 P·노면화살표 A·흰선 W 후보는 사람 검수가 필요합니다."
         ),
     }
+    attach_candidate_rgb_diagnostics(
+        input_tool_image, record["checks"], APP_LOG, revision,
+    )
     record["overlay_candidates"] = build_overlay_candidates(record)
     history_path = folder / f"individual_analysis_r{revision:03d}.json"
     _write_json(history_path, record)
