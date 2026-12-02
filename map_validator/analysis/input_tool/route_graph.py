@@ -223,6 +223,122 @@ def _distance(a,b):
     return math.hypot(a[0]-b[0],a[1]-b[1])
 
 
+def _route_geometry(route):
+    """Compare the intersection and inferred joins, not the long shared lanes."""
+    samples = []
+    orange_edges = {}
+    gap_length = 0.0
+    gap_count = 0
+    for part in route["parts"]:
+        if part["role"] not in ("I", "gap"):
+            continue
+        points = np.asarray(part["points"], dtype=np.float64)
+        if len(points) == 0:
+            continue
+        length = 0.0
+        samples.append(points[:1])
+        for a,b in zip(points, points[1:]):
+            d = float(np.linalg.norm(b-a))
+            length += d
+            # Sample the inferred straight joins too, at no more than 1px spacing.
+            steps = max(1, math.ceil(d))
+            samples.append(a+(b-a)*np.arange(1,steps+1)[:,None]/steps)
+        if part["role"] == "I":
+            orange_edges[part["edge_id"]] = length
+        else:
+            gap_length += length
+            gap_count += 1
+    return {
+        "samples": np.unique(np.concatenate(samples,axis=0),axis=0)
+                   if samples else np.empty((0,2),dtype=np.float64),
+        "orange_edges": orange_edges,
+        "orange_length": sum(orange_edges.values()),
+        "gap_length": gap_length,
+        "gap_count": gap_count,
+    }
+
+
+def _directed_max_distance(a,b):
+    """Symmetric comparison uses both directed nearest-sample maxima."""
+    if len(a) == 0 or len(b) == 0:
+        return float("inf")
+    maximum = 0.0
+    # Chunk both sides to bound temporary memory for long intersection paths.
+    for i in range(0,len(a),128):
+        block = a[i:i+128]
+        nearest = np.full(len(block),np.inf)
+        for j in range(0,len(b),512):
+            delta = block[:,None,:]-b[None,j:j+512,:]
+            squared = np.sum(delta*delta,axis=2)
+            nearest = np.minimum(nearest,squared.min(axis=1))
+        maximum = max(maximum,float(nearest.max()))
+    return math.sqrt(maximum)
+
+
+def _deduplicate_routes(routes,rules):
+    """Keep distinct physical routes, suppress only near-identical alternatives.
+
+    Route IDs are assigned after this pass. The raw candidates and comparison
+    evidence of suppressed paths remain available for review in the result JSON.
+    """
+    distance_limit = float(rules.get("duplicate_max_distance_px",3.0))
+    unique_limit = float(rules.get("duplicate_max_unique_orange_px",8.0))
+    length_limit = float(rules.get("duplicate_max_length_delta_px",8.0))
+    buckets = defaultdict(list)
+    for i,route in enumerate(routes,1):
+        route["raw_route_id"] = f"{route['approach_id']}-raw{i}"
+        key = (route["approach_id"],tuple(route["start_point"]),
+               tuple(route["exit_ids"]),tuple(route["end_point"]))
+        buckets[key].append((route,_route_geometry(route)))
+    kept = []
+    suppressed = []
+    for candidates in buckets.values():
+        # Prefer less inferred geometry, then more measured orange centreline.
+        candidates.sort(key=lambda item:(
+            item[1]["gap_length"],-item[1]["orange_length"],
+            item[1]["gap_count"],item[0]["raw_route_id"]))
+        representatives = []
+        for route,geom in candidates:
+            duplicate = None
+            for other,ref in representatives:
+                unique_a = sum(length for eid,length in geom["orange_edges"].items()
+                               if eid not in ref["orange_edges"])
+                unique_b = sum(length for eid,length in ref["orange_edges"].items()
+                               if eid not in geom["orange_edges"])
+                delta = abs(geom["orange_length"]+geom["gap_length"]
+                            -ref["orange_length"]-ref["gap_length"])
+                if max(unique_a,unique_b) > unique_limit or delta > length_limit:
+                    continue
+                # The entire interior trace must match in both directions.
+                d_ab = _directed_max_distance(geom["samples"],ref["samples"])
+                if d_ab > distance_limit:
+                    continue
+                d_ba = _directed_max_distance(ref["samples"],geom["samples"])
+                if d_ba > distance_limit:
+                    continue
+                duplicate = {
+                    "reason":"same_entry_exit_near_identical_geometry",
+                    "kept_raw_route_id":other["raw_route_id"],
+                    "suppressed_raw_route_id":route["raw_route_id"],
+                    "approach_id":route["approach_id"],
+                    "exit_ids":route["exit_ids"],
+                    "end_point":route["end_point"],
+                    "max_bidirectional_distance_px":round(max(d_ab,d_ba),3),
+                    "unique_orange_px":{"kept":round(unique_b,3),"suppressed":round(unique_a,3)},
+                    "interior_length_delta_px":round(delta,3),
+                    "inferred_gap_px":{"kept":round(ref["gap_length"],3),
+                                       "suppressed":round(geom["gap_length"],3)},
+                    "suppressed_route":route,
+                }
+                break
+            if duplicate is None:
+                representatives.append((route,geom))
+                kept.append(route)
+            else:
+                suppressed.append(duplicate)
+    return kept,suppressed
+
+
 def analyze_routes(image, approach, intersection, exit_paths, point, revision, *, canvas_bounds=None):
     """Enumerate simple paths in phase order; never choose only the nearest exit."""
     rules = dict(blue_palette()["route_linking"])
@@ -503,6 +619,7 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision, *
         APP_LOG.info("[ROUTE_ANALYSIS] revision=%s link=%s",revision,link)
 
     all_routes,all_incomplete,approach_results = [],[],[]
+    all_duplicates = []
     for group in approach.get("groups",[]):
         pid = group["candidate_id"]
         own = members.get(pid,[])
@@ -579,7 +696,9 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision, *
                 edge = edges[eid]
                 more = (*flags,"inferred_gap_review") if edge["kind"] == "inferred_gap" else flags
                 stack.append((other,(*trail,(eid,rev)),visited|{other},more))
-        routes.sort(key=lambda r:(r["status"] != "connected_candidate",r["end_point"]))
+        raw_connected_count = len(routes)
+        routes,duplicates = _deduplicate_routes(routes,rules)
+        routes.sort(key=lambda r:(r["end_point"],r["raw_route_id"]))
         for i,r in enumerate(routes,1):
             r["route_id"] = pid if len(routes)==1 else f"{pid}-{i}"
             if truncated:
@@ -587,6 +706,14 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision, *
             APP_LOG.info("[ROUTE_ANALYSIS] revision=%s route=%s status=%s P=%s I=%s E=%s exit_terminal_reached=%s end=%s reason=%s flags=%s",
                          revision,r["route_id"],r["status"],pid,r["intersection_ids"],
                          r["exit_ids"],r["exit_terminal_reached"],r["end_point"],r["reason"],r["review_flags"])
+        retained_ids = {r["raw_route_id"]:r["route_id"] for r in routes}
+        for duplicate in duplicates:
+            duplicate["kept_route_id"] = retained_ids[duplicate["kept_raw_route_id"]]
+            APP_LOG.info("[ROUTE_ANALYSIS] revision=%s duplicate_suppressed=%s",
+                         revision,{k:v for k,v in duplicate.items() if k != "suppressed_route"})
+        all_duplicates.extend(duplicates)
+        APP_LOG.info("[ROUTE_ANALYSIS] revision=%s dedup_approach=%s raw_connected=%d retained=%d suppressed=%d",
+                     revision,pid,raw_connected_count,len(routes),len(duplicates))
         count = len(routes)
         for i,r in enumerate(incomplete,1):
             r["route_id"] = f"{pid}-Q{i}"
@@ -595,22 +722,25 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision, *
         all_incomplete.extend(incomplete)
         approach_results.append({"approach_id":pid,"start_nodes":starts,
                                  "route_count":len(routes),"connected_count":count,
+                                 "raw_connected_count":raw_connected_count,"duplicate_count":len(duplicates),
                                  "incomplete_count":incomplete_count,"incomplete_retained":len(incomplete),"states":states,
                                  "search_truncated":truncated,
                                  "status":"search_truncated" if truncated else "candidate" if routes else "incomplete" if incomplete_count else "no_centerline"})
         all_routes.extend(routes)
         APP_LOG.info("[ROUTE_ANALYSIS] revision=%s approach_summary=%s",revision,approach_results[-1])
     APP_LOG.info("[ROUTE_ANALYSIS] revision=%s geometry_issues=%s",revision,issues)
-    return {"method":"skeleton_all_simple_paths_v3_visible_lane_extent","rules":rules,
+    return {"method":"skeleton_all_simple_paths_v4_deduplicated","rules":rules,
             "status":"candidate_needs_review" if all_routes else "insufficient_evidence",
             "route_count":len(all_routes),
             "connected_count":sum(r["status"]=="connected_candidate" for r in all_routes),
             "search_truncated":any(a["search_truncated"] for a in approach_results),
             "approaches":approach_results,"routes":all_routes,"links":links,
+            "raw_connected_count":sum(a["raw_connected_count"] for a in approach_results),
+            "duplicate_count":len(all_duplicates),"duplicate_routes":all_duplicates,
             "incomplete_routes":all_incomplete,
             "incomplete_count":sum(a["incomplete_count"] for a in approach_results),
             "graph":{"nodes":list(nodes.values()),"edges":[e for e in edges.values() if not e.get("superseded")]},
             "rejected_link_counts":dict(rejected),"rejected_link_samples":dict(rejected_samples),
             "geometry_issues":issues,"component_extensions":extension_details,
             "limitations":["2d_crossings_not_proven_connections","interior_links_are_hypotheses",
-                           "orange_candidate_roi_limits","visible_extent_only","p_e_spine_longest_geodesic","same_color_p_e_fragments_not_bridged"]}
+                           "orange_candidate_roi_limits","visible_extent_only","p_e_spine_longest_geodesic","same_color_p_e_fragments_not_bridged","near_identical_route_dedup_is_heuristic"]}

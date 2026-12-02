@@ -1268,6 +1268,11 @@ class MainWindow(QMainWindow):
                     )
             details.append("── 진입 기준 전체 경로선 ──")
             details.append(f"완성 연결 후보 {len(routes)}개 / 미완성 {route_info.get('incomplete_count', len(incomplete_routes))}개")
+            if "raw_connected_count" in route_info:
+                details.append(
+                    f"탐색 완료 후보 {route_info['raw_connected_count']}개 / "
+                    f"중복 정리 {route_info.get('duplicate_count', 0)}개"
+                )
             if route_info.get("search_truncated"):
                 details.append("※ 탐색 안전 한도 도달: 일부 경로 미탐색")
             for route in routes + incomplete_routes:

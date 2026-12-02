@@ -222,7 +222,11 @@
       "max_routes_per_approach": 256,
       "note": "현장 보정용: P-I/I-I 40px, I-E 55px, 접선 80도, 근접 5px, 중간 접속 14px. 짧은 I 조각 접선은 E 방향이 강하게 일치하면 검수 후보로 허용.",
       "interior_gap_px": 14,
-      "exit_gap_px": 55
+      "exit_gap_px": 55,
+      "duplicate_max_distance_px": 3,
+      "duplicate_max_unique_orange_px": 8,
+      "duplicate_max_length_delta_px": 8,
+      "duplicate_note": "동일 진입/시작점/진출/종료점 그룹 내 양방향 선형 최대거리 3px, 각 후보 고유 주황 중심선 길이 8px 이하, 내부 총길이 차 8px 이하일 때만 중복 후보로 정리. 실측 우선, 추정 길이 최소화. 현장 보정 필요."
     }
   }
 }
