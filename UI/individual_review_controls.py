@@ -79,7 +79,7 @@ class IndividualReviewControls(QWidget):
         )
         self.combo.currentIndexChanged.connect(self._selection_updated)
 
-        self.analyze_button = QPushButton("정지선 분석")
+        self.analyze_button = QPushButton("입력 선형 분석")
         self.analyze_button.setObjectName("primary")
         self.analyze_button.setEnabled(False)
         layout.addWidget(self.analyze_button)

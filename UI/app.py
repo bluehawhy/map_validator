@@ -540,7 +540,7 @@ class MainWindow(QMainWindow):
             "1차는 고정 기준(8° / 5px / 12px) 그대로 유지합니다. "
             "2차에서는 기울기·선상 거리·끝점 XY 거리로 CG 그룹을 "
             "반복 연결합니다. 기존에 저장한 최대값은 유지됩니다. "
-            "저장 후 정지선 분석을 다시 누르면 적용됩니다.", "hint"
+            "저장 후 입력 선형 분석을 다시 누르면 적용됩니다.", "hint"
         )
         grouping_hint.setWordWrap(True)
         form.addWidget(grouping_hint)
@@ -875,7 +875,7 @@ class MainWindow(QMainWindow):
             return
         folder, revision = selection
         self.individual_status.setText(
-            f"선택: {folder.name} · r{revision:03d} · 정지선 분석 가능"
+            f"선택: {folder.name} · r{revision:03d} · 입력 선형 분석 가능"
         )
         report = folder / f"individual_analysis_r{revision:03d}.json"
         if not report.is_file():
@@ -1013,7 +1013,7 @@ class MainWindow(QMainWindow):
             self.individual_overlay_btn.setEnabled(False)
             self.individual_details.clear()
             self.individual_status.setText(
-                f"개별 촬영 r{result['revision']:03d} 저장됨 · 사진 선택 후 정지선 분석"
+                f"개별 촬영 r{result['revision']:03d} 저장됨 · 사진 선택 후 입력 선형 분석"
             )
             self._log(f"개별 원본 촬영 저장: {result['input_tool_image']}")
         elif kind == "individual_analysis":
