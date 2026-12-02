@@ -442,3 +442,24 @@
 - 도로뷰 촬영은 설정된 NLadybugSv 창과 기존 capture.region을 WGC로 수동 촬영하고 원본만 저장한다. 촬영 직전 검수 ID 최신 조회 및 미확인 임시 보관 정책 유지. 원본 captures/individual_roadview/roadview_rNNN.png 및 촬영 메타데이터 sidecar JSON, 분석 roadview_analysis_rNNN.json. ID 미확인 폴더는 _unassigned_roadview. 목록은 원본 PNG 기준. 입력툴 원본/개별촬영 폴더와 번호·파일·결과가 독립적이다.
 - 도로 선형 분석은 선택된 저장 원본을 다시 읽고 기존 SegFormer 도로·건물 분할, 전방 도로 존재 후보, 기존 단독 흰색 정지선 및 컬러 노면선 후보를 연결한다. 근거 레이어에는 분할 영역 외곽(64px² 이상), ROI, 검출 정지선, 컬러 후보 박스를 저장한다. 촬영 방향/단계는 미지정이므로 정지선 부재 결과는 보류로 변환한다. 중앙선·흰선 그룹·차로 수·화살표·일반 유도선·주행 경로 연결은 미구현/미검증 항목으로 null을 표시한다. 입력툴 분석 결과와 자동 비교/승인하지 않는다.
 - 작업은 기존 QThread 및 중지 처리 사용. 실제 Windows/WGC·AI 추론 환경 검증 및 테스트 코드 작성/실행은 하지 않았다. 기존 AI 의존성 및 모델 필요. 단일 도로뷰 분석은 기존 검수 컨셉 내 독립 후보 검증 단계이다.
+
+## 2026-12-02 공통 Polygon/Link 폴더 내 촬영 출처별 저장 (최신)
+
+- 기존 교차로 검수 ID 및 Link 방향별 폴더(Polygon - Link_정/역)를 공통 부모로 유지한다. ID를 새로 생성하거나 정/역을 병합하지 않는다. 신규 개별 촬영/재분석 저장은 아래 구조를 사용한다.
+```text
+<저장 경로>/
+  <기존 Polygon - Link_정 또는 _역>/
+    input_tool/
+      input_tool_r001.png
+      individual_capture.json
+      individual_analysis_r001.json
+      individual_analysis.json
+    roadview/
+      roadview_r001.png
+      roadview_r001.json
+      roadview_analysis_r001.json
+```
+- 정식 검수 ID의 신규 저장 시 두 출처 폴더를 생성하며, 출처별 원본 번호는 독립적으로 관리한다. UI는 기존 검수 ID 폴더를 기준으로 해당 출처의 촬영 버전만 표시한다. ID 미확인 임시 보관은 기존 출처별 _unassigned_individual 및 _unassigned_roadview로 분리한다.
+- 기존 captures/individual 및 captures/individual_roadview 원본과 Link 루트의 보고서는 이동·삭제하지 않는다. 인덱스에서 이전/신규 경로를 함께 읽고 같은 출처 내 기존 최대 원본 번호 이후로 신규 촬영을 저장한다(입력툴 manifest 번호도 고려). 동일 번호가 수동 복사로 양쪽에 존재하면 새 경로를 우선하며 경고 로그를 기록한다. 기존 보고서는 대응하는 기존 원본이 선택된 경우에만 읽고, 원본 상대경로·검수 ID·버전을 확인한다.
+- 이전 원본 재분석은 해당 원본을 그대로 읽고 신규 출처 폴더에 보고서를 저장한다. 입력툴 manifest는 신규 폴더에 저장하며 필요하면 이전 manifest를 읽어 이력을 유지한다. 보고서·manifest의 이미지/분석 경로는 공통 Link 폴더 기준 상대경로다. 기존 보고서 파일은 보존된다. 과거 파일의 물리적 일괄 이동은 하지 않는다.
+- 기존 단계별 4단계 쌍 촬영 및 비교 데이터는 별도 호환 흐름이므로 저장 구조를 변경하지 않는다. 분석 알고리즘, 수동 WGC, 체크박스 및 판정 기준은 유지한다. Windows 실환경 및 테스트 코드는 요청 없어 작성·실행하지 않았다.

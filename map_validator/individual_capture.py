@@ -31,7 +31,7 @@ from .analysis.input_tool.local_road_arrow import (
     local_road_arrow_candidates, paint_arrow_candidates,
 )
 from .analysis.input_tool.red_marker import find_red_marker
-from .individual_capture_index import list_individual_capture_files
+from .individual_capture_index import analysis_report_path, capture_directory, list_individual_capture_files
 from .individual_evidence import build_overlay_candidates
 from .analysis.input_tool.candidate_rgb import attach_candidate_rgb_diagnostics
 from .analysis.input_tool.route_graph import analyze_routes
@@ -109,10 +109,13 @@ def capture_and_analyze(
     validate_case_id(case_id)
     if existing_revision is None and (input_tool_image is None or input_tool_image.size == 0):
         raise ValueError("input_tool 촬영 이미지가 비었습니다.")
-    target_dir = folder / "captures" / "individual"
-    target_dir.mkdir(parents=True, exist_ok=True)
-    manifest_path = folder / MANIFEST
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.exists() else {
+    target_dir = capture_directory(folder, "input_tool", create=True)
+    manifest_path = target_dir / MANIFEST
+    legacy_manifest = folder / MANIFEST
+    read_manifest = manifest_path if manifest_path.exists() else legacy_manifest
+    if read_manifest.is_symlink():
+        raise ValueError("심볼릭 링크 촬영 기록은 사용할 수 없습니다.")
+    manifest = json.loads(read_manifest.read_text(encoding="utf-8")) if read_manifest.exists() else {
         "schema_version": 1, "case_id": case_id, "history": [],
     }
     if not isinstance(manifest, dict) or manifest.get("schema_version") != 1 or manifest.get("case_id") != case_id:
@@ -139,7 +142,8 @@ def capture_and_analyze(
         if recovered or not manifest_path.is_file():
             _write_json(manifest_path, manifest)
 
-    raw_path = target_dir / f"input_tool_r{revision:03d}.png"
+    raw_path = (target_dir / f"input_tool_r{revision:03d}.png"
+                if existing_revision is None else original_files[revision])
     if existing_revision is None:
         ok, encoded_frame = cv2.imencode(".png", input_tool_image)
         if not ok:
@@ -362,6 +366,7 @@ def capture_and_analyze(
         "captured_at_utc": captured_at, "analyzed_at_utc": now,
         "source": "input_tool_manual_wgc",
         "input_tool_image": raw_path.relative_to(folder).as_posix(),
+        "analysis_report": analysis_report_path(folder, revision).relative_to(folder).as_posix(),
         "red_marker": marker,
         "location": {
             "reference": ("input_tool_viewport_center_fallback" if marker_source == "viewport_center"
@@ -458,12 +463,12 @@ def capture_and_analyze(
         input_tool_image, record["checks"], APP_LOG, revision,
     )
     record["overlay_candidates"] = build_overlay_candidates(record)
-    history_path = folder / f"individual_analysis_r{revision:03d}.json"
+    history_path = analysis_report_path(folder, revision)
     _write_json(history_path, record)
-    _write_json(folder / "individual_analysis.json", record)
+    _write_json(target_dir / "individual_analysis.json", record)
     for entry in manifest["history"]:
         if int(entry.get("revision", -1)) == revision:
-            entry["analysis"] = history_path.name
+            entry["analysis"] = history_path.relative_to(folder).as_posix()
             entry["analyzed_at_utc"] = now
             break
     _write_json(manifest_path, manifest)

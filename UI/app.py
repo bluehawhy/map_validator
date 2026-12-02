@@ -888,7 +888,7 @@ class MainWindow(QMainWindow):
         self.roadview_controls.reload(root, preferred=preferred)
 
     def _on_roadview_selection_changed(self, selection) -> None:
-        from map_validator.individual_capture_index import list_individual_capture_files
+        from map_validator.individual_capture_index import analysis_report_path, list_individual_capture_files
         controls = self.roadview_controls
         controls.set_overlay(None)
         controls.details.clear()
@@ -900,11 +900,14 @@ class MainWindow(QMainWindow):
         try:
             raw = list_individual_capture_files(folder, source="roadview").get(revision)
             controls.set_overlay(raw)
-            report = folder / f"roadview_analysis_r{revision:03d}.json"
+            report = analysis_report_path(folder, revision, source="roadview", existing=True)
             if report.is_file() and not report.is_symlink():
                 saved = json.loads(report.read_text(encoding="utf-8"))
                 if (saved.get("case_id") == folder.name and saved.get("revision") == revision
-                        and saved.get("kind") == "roadview_individual_analysis"):
+                        and saved.get("kind") == "roadview_individual_analysis"
+                        and raw is not None
+                        and saved.get("roadview_image") == raw.relative_to(folder).as_posix()):
+                    saved["analysis_report"] = report.relative_to(folder).as_posix()
                     self._show_roadview_analysis(folder, saved)
         except (ValueError, OSError, KeyError, TypeError) as exc:
             self._log(f"저장된 도로 선형 분석 결과 불러오기 실패: {exc}", logging.WARNING)
@@ -936,7 +939,7 @@ class MainWindow(QMainWindow):
                            else self._format_feature(value))
             lines.extend([f"{label}: {description}", f"  {finding.get('reason', '미분석')}"])
         lines.extend(["", f"원본: {result.get('roadview_image', '')}",
-                      f"보고서: roadview_analysis_r{result['revision']:03d}.json",
+                      f"보고서: {result.get('analysis_report', 'roadview_analysis_r%03d.json' % result['revision'])}",
                       "근거: 원본 + 선택형 후보 오버레이"])
         controls.details.setPlainText("\n".join(lines))
         controls.details.verticalScrollBar().setValue(0)
@@ -953,13 +956,18 @@ class MainWindow(QMainWindow):
         self.individual_status.setText(
             f"선택: {folder.name} · r{revision:03d} · 입력 선형 분석 가능"
         )
-        report = folder / f"individual_analysis_r{revision:03d}.json"
-        if not report.is_file():
+        from map_validator.individual_capture_index import analysis_report_path, list_individual_capture_files
+        report = analysis_report_path(folder, revision, existing=True)
+        if not report.is_file() or report.is_symlink():
             return
         try:
             previous = json.loads(report.read_text(encoding="utf-8"))
-            if int(previous.get("revision", -1)) != revision:
+            raw = list_individual_capture_files(folder).get(revision)
+            if (int(previous.get("revision", -1)) != revision
+                    or previous.get("case_id") != folder.name or raw is None
+                    or previous.get("input_tool_image") != raw.relative_to(folder).as_posix()):
                 return
+            previous["analysis_report"] = report.relative_to(folder).as_posix()
             self._show_result({"kind": "individual_analysis", "folder": str(folder),
                                **previous})
         except (ValueError, OSError, KeyError) as exc:
@@ -1488,7 +1496,7 @@ class MainWindow(QMainWindow):
                 f"원본: {result['input_tool_image']}",
                 "근거: 원본 + 선택형 후보 오버레이",
                 "원시 선분: 근거 이미지의 디버그 그룹에서 선택",
-                f"보고서: individual_analysis_r{int(result['revision']):03d}.json",
+                f"보고서: {result.get('analysis_report', 'individual_analysis_r%03d.json' % int(result['revision']))}",
             ])
             self.individual_details.setPlainText("\n".join(details))
             self.individual_details.verticalScrollBar().setValue(0)

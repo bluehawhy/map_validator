@@ -16,7 +16,7 @@ import numpy as np
 
 from .analysis.findings import unknown
 from .analysis.roadview import colored_guidance, guidance_line, lane_arrows, lane_count, road_presence
-from .individual_capture_index import list_individual_capture_files
+from .individual_capture_index import analysis_report_path, capture_directory, list_individual_capture_files
 from .stage_types import validate_case_id
 from .stop_line import detect_roadview_stop_line
 
@@ -36,11 +36,7 @@ def capture_roadview(folder: Path, case_id: str, image: np.ndarray, *, unassigne
     validate_case_id(case_id)
     if image is None or not image.size:
         raise ValueError("도로뷰 촬영 이미지가 비었습니다.")
-    root = folder / "captures"
-    directory = root / "individual_roadview"
-    if folder.is_symlink() or root.is_symlink() or directory.is_symlink():
-        raise ValueError("심볼릭 링크 촬영 폴더는 저장할 수 없습니다.")
-    directory.mkdir(parents=True, exist_ok=True)
+    directory = capture_directory(folder, "roadview", create=True)
     revision = max(list_individual_capture_files(folder, source="roadview"), default=0) + 1
     ok, encoded = cv2.imencode(".png", image)
     if not ok:
@@ -161,7 +157,10 @@ def analyze_roadview(folder: Path, case_id: str, revision: int, *,
         "semantic_evidence": semantic, "roadview_observed": observed,
         "overlay_candidates": candidates,
     }
-    _write_json(folder / f"roadview_analysis_r{revision:03d}.json", report)
+    capture_directory(folder, "roadview", create=True)
+    report_path = analysis_report_path(folder, revision, source="roadview")
+    report["analysis_report"] = report_path.relative_to(folder).as_posix()
+    _write_json(report_path, report)
     APP_LOG.info("[ROADVIEW_ANALYSIS] r%03d semantic=%s observed=%s overlays=%d",
                  revision, semantic, observed, len(candidates))
     return {**report, "folder": str(folder)}
