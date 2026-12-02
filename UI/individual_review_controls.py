@@ -92,7 +92,7 @@ class IndividualReviewControls(QWidget):
         layout.addWidget(self.text_toggle)
         self.details = QTextEdit()
         self.details.setReadOnly(True)
-        self.details.setPlaceholderText("정지선 S/G, 중앙선 C, 노면화살표 A, 흰색 후보 W가 표시됩니다.")
+        self.details.setPlaceholderText("정지선 G, 중앙선 C, 노면화살표 A, 흰색 그룹 WG가 표시됩니다.")
         layout.addWidget(self.details, 1)
         self.text_toggle.toggled.connect(
             lambda expanded: self._toggle(self.text_toggle, self.details, "후보 분석 텍스트", expanded)
@@ -101,6 +101,7 @@ class IndividualReviewControls(QWidget):
         self.overlay_button.setEnabled(False)
         layout.addWidget(self.overlay_button)
         self._overlay_path: Path | None = None
+        self._debug_path: Path | None = None
         self.overlay_button.clicked.connect(self._open_current_evidence)
         layout.addStretch(1)
         self._root = Path(".")
@@ -157,8 +158,9 @@ class IndividualReviewControls(QWidget):
         self.analyze_button.setEnabled(selection is not None)
         self.selection_changed.emit(selection)
 
-    def set_overlay(self, path: Path | None) -> None:
+    def set_overlay(self, path: Path | None, *, debug_path: Path | None = None) -> None:
         self._overlay_path = path
+        self._debug_path = debug_path
         self.overlay_button.setEnabled(path is not None and path.is_file())
 
     def _open_current_evidence(self) -> None:
@@ -179,6 +181,18 @@ class IndividualReviewControls(QWidget):
         dialog_layout.addWidget(hint)
         viewer = ZoomEvidenceView(pixmap, dialog)
         dialog_layout.addWidget(viewer, 1)
+        if path == self._overlay_path and self._debug_path is not None and self._debug_path.is_file():
+            toggle = QPushButton("원시 선분 보기 (디버그)")
+            toggle.setCheckable(True)
+            def switch_evidence(checked: bool) -> None:
+                source = self._debug_path if checked else path
+                candidate = QPixmap(str(source))
+                if not candidate.isNull():
+                    viewer.scene().clear()
+                    viewer.scene().addPixmap(candidate)
+                    toggle.setText("병합 후보 보기" if checked else "원시 선분 보기 (디버그)")
+            toggle.toggled.connect(switch_evidence)
+            dialog_layout.addWidget(toggle)
         close = QPushButton("닫기")
         close.clicked.connect(dialog.accept)
         dialog_layout.addWidget(close)
