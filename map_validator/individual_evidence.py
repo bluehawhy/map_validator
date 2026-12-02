@@ -41,7 +41,8 @@ def build_overlay_candidates(record: dict) -> list[dict]:
 
     marker = record.get("red_marker", {})
     for label, color, point in (
-        ("CURRENT POSITION?", "#ffff00", marker.get("point")),
+        (("CENTER FALLBACK (빨간점 미확인)" if marker.get("point_source") == "viewport_center"
+          else "CURRENT POSITION?"), "#ffff00", marker.get("point")),
         ("CANVAS CENTER", "#00b4ff", marker.get("canvas_center")),
     ):
         if point is not None:

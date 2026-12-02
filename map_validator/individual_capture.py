@@ -194,8 +194,8 @@ def capture_and_analyze(
     )
     overlay = input_tool_image.copy()
     point = marker.get("point")
-    # Mark the viewport centre separately from the detected current position:
-    # the first is a search hint, the second is measured pixel evidence.
+    # Keep calculated-centre fallback distinct from red-marker pixel evidence.
+    marker_source = marker.get("point_source")
     canvas_center = marker["canvas_center"]
     cv2.drawMarker(
         overlay, (round(canvas_center[0]), round(canvas_center[1])),
@@ -205,11 +205,12 @@ def capture_and_analyze(
         px, py = round(point[0]), round(point[1])
         cv2.circle(overlay, (px, py), 13, (0, 255, 255), 2)
         cv2.putText(
-            overlay, "CURRENT POSITION?", (min(px + 18, input_tool_image.shape[1] - 180), max(py - 14, 20)),
+            overlay, ("CENTER FALLBACK" if marker_source == "viewport_center" else "CURRENT POSITION?"),
+            (min(px + 18, input_tool_image.shape[1] - 180), max(py - 14, 20)),
             cv2.FONT_HERSHEY_SIMPLEX, .5, (0, 255, 255), 1, cv2.LINE_AA,
         )
     bounds = marker.get("canvas_bounds")
-    # All three ROIs use the same red marker and black canvas bounds.
+    # All three ROIs share the current-position candidate and canvas bounds.
     # None of their boundaries depend on a detected line or another ROI.
     guide_lines, exit_paths, undecided_blue = local_guidance_and_exit_path_candidates(
         input_tool_image, point, overlay, canvas_bounds=bounds,
@@ -223,6 +224,13 @@ def capture_and_analyze(
     approach_paths = local_approach_path_candidates(
         input_tool_image, point, overlay, canvas_bounds=bounds,
     )
+    for finding in (guide_lines, exit_paths, undecided_blue, intersection_paths,
+                    stop_line, approach_paths):
+        if finding.get("roi") is not None:
+            finding.setdefault("roi_rules", {})["anchor"] = (
+                "viewport_center_fallback" if marker_source == "viewport_center"
+                else "red_marker.point"
+            )
     available = [x["roi"] for x in (guide_lines,stop_line,approach_paths)
                  if x.get("roi") is not None]
     scan_bounds = ([min(x[0] for x in available),
@@ -231,8 +239,8 @@ def capture_and_analyze(
                     max(x[3] for x in available)]
                    if available else None)
     APP_LOG.info(
-        "[개별촬영][ROI] 기준=red_marker.point 현재위치=%s GUIDE=%s STOP=%s PATH=%s C/W내부=%s",
-        point, guide_lines.get("roi"),stop_line.get("roi"),
+        "[개별촬영][ROI] 기준=%s 현재위치=%s GUIDE=%s STOP=%s PATH=%s C/W내부=%s",
+        marker_source, point, guide_lines.get("roi"),stop_line.get("roi"),
         approach_paths.get("roi"),scan_bounds,
     )
     for group in stop_line.get("line_groups",[]):
@@ -353,7 +361,10 @@ def capture_and_analyze(
         "input_tool_image": raw_path.relative_to(folder).as_posix(),
         "red_marker": marker,
         "location": {
-            "reference": "input_tool_current_position_red_marker",
+            "reference": ("input_tool_viewport_center_fallback" if marker_source == "viewport_center"
+                          else "input_tool_current_position_red_marker"),
+            "point_source": marker_source,
+            "red_marker_confirmed": marker.get("red_marker_confirmed", False),
             "meaning": "current_user_position",
             "status": marker["status"],
             "coordinate_system": "captured_input_tool_image_pixels",

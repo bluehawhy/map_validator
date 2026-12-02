@@ -1049,8 +1049,10 @@ class MainWindow(QMainWindow):
             dashed_points = dashed_lane.get("line_groups", [])
             diagnostics = marker.get("diagnostics", {})
             location = result.get("location", {})
+            marker_label = ("계산 중심점 (빨간점 미확인)"
+                            if marker.get("point_source") == "viewport_center" else "현재 위치 후보")
             marker_text = (
-                f"현재 위치 후보: ({point[0]:.1f}, {point[1]:.1f})px"
+                f"{marker_label}: ({point[0]:.1f}, {point[1]:.1f})px"
                 if point is not None else "현재 위치 미확인"
             )
             candidates = stop.get("line_candidates", [])
@@ -1087,6 +1089,8 @@ class MainWindow(QMainWindow):
                     else f"검수 ID: {result['case_id']}"
                 ),
                 f"위치 검출 상태: {marker.get('status', 'unknown')}",
+                f"도면 경계 검출: {diagnostics.get('canvas_detection', '과거 기록')}",
+                f"ROI 기준점 출처: {marker.get('point_source', '과거 기록')}",
                 f"현재 위치: {point if point is not None else '판단 보류'} (이미지 픽셀)",
                 f"검은 도면 영역: {location.get('canvas_bounds', '미확인')}",
                 f"도면 중심: {location.get('canvas_center', '미확인')}",
@@ -1106,7 +1110,7 @@ class MainWindow(QMainWindow):
                 f"STOP ROI: {stop.get('roi', '미확인')}",
                 f"GUIDE ROI: {guide.get('roi', '미확인')}",
                 f"PATH ROI: {paths.get('roi', '미확인')}",
-                "ROI 위치 공통 기준: 빨간 현재 위치 점 (세 영역 독립 계산)",
+                f"ROI 위치 공통 기준: {marker_label} (세 영역 독립 계산)",
                 f"STOP 위쪽 범위: 도면 높이 "
                 f"{stop.get('roi_rules',{}).get('above_position_fraction','미확인')} "
                 "(GUIDE 상방 높이의 약 70%에 해당)",

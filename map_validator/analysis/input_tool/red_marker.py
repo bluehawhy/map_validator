@@ -13,7 +13,7 @@ from collections import Counter
 
 from ...line_geometry import _canvas
 
-METHOD = "map_center_red_square_v2"
+METHOD = "fixed_viewport_center_red_square_v3"
 APP_LOG = logging.getLogger("map_validator.analysis.input_tool.red_marker")
 
 
@@ -29,10 +29,15 @@ def find_red_marker(image: np.ndarray) -> dict:
         raise ValueError("현재 위치 인식에는 BGR 3채널 이미지가 필요합니다.")
 
     height, width = image.shape[:2]
-    top, bottom = _canvas(image)
+    canvas_info = {}
+    top, bottom = _canvas(image, diagnostics=canvas_info)
     canvas_center = [round(width / 2, 1), round((top + bottom) / 2, 1)]
-    radius_x = max(20, round(width * .065))
-    radius_y = max(20, round((bottom - top) * .11))
+    fixed_center = bool(canvas_info.get("edges_confirmed"))
+    # Inspect a padded window so a square is not clipped by the 10px
+    # centroid acceptance boundary. Retain the old search on uncertain UI.
+    center_tolerance_px = 10
+    radius_x = 22 if fixed_center else max(20, round(width * .065))
+    radius_y = 22 if fixed_center else max(20, round((bottom - top) * .11))
     x0 = max(0, round(canvas_center[0]) - radius_x)
     y0 = max(top, round(canvas_center[1]) - radius_y)
     x1 = min(width, round(canvas_center[0]) + radius_x + 1)
@@ -101,6 +106,10 @@ def find_red_marker(image: np.ndarray) -> dict:
                 })
             continue
         cx, cy = float(centres[index][0] + x0), float(centres[index][1] + y0)
+        if fixed_center and (abs(cx-canvas_center[0]) > center_tolerance_px
+                             or abs(cy-canvas_center[1]) > center_tolerance_px):
+            rejected["고정중심허용거리(±10px)"] += 1
+            continue
         centre_distance = float(np.hypot(
             (cx - canvas_center[0]) / radius_x,
             (cy - canvas_center[1]) / radius_y,
@@ -128,6 +137,8 @@ def find_red_marker(image: np.ndarray) -> dict:
         "rejected_by_rule": dict(rejected),
         "rejected_samples": rejected_samples,
         "accepted_count": len(candidates),
+        "canvas_detection": canvas_info,
+        "fixed_center_tolerance_px": center_tolerance_px if fixed_center else None,
     }
     result = {
         "role": "current_position",
@@ -137,9 +148,25 @@ def find_red_marker(image: np.ndarray) -> dict:
         "search_roi": [x0, y0, x1, y1],
         "candidates": candidates,
         "point": None,
+        "point_source": None,
+        "red_marker_confirmed": False,
+        "detected_marker_point": None,
         "center_offset_px": None,
         "diagnostics": diagnostics,
     }
+
+    def center_fallback(reason: str) -> dict:
+        APP_LOG.warning(
+            "[현재위치][5/5] status=canvas_center_fallback "
+            "point=%s red_marker_confirmed=False reason=%s",
+            canvas_center, reason,
+        )
+        return {
+            **result, "status": "canvas_center_fallback",
+            "point": list(canvas_center), "point_source": "viewport_center",
+            "center_offset_px": [0.0, 0.0],
+            "reason": reason + " UI 경계로 계산한 고정 중심점을 임시 ROI 기준으로 사용합니다.",
+        }
 
     if not candidates:
         failure = (
@@ -147,6 +174,8 @@ def find_red_marker(image: np.ndarray) -> dict:
             else "OPENING에서모두소실" if opened_pixels == 0
             else "형태필터에서모두탈락"
         )
+        if fixed_center:
+            return center_fallback("빨간 사각형 미확인: " + failure + ".")
         APP_LOG.warning(
             "[현재위치][5/5] 검출실패 status=not_found 원인=%s "
             "원본중심근접=%s 후객체수=%d 탈락=%s",
@@ -167,6 +196,8 @@ def find_red_marker(image: np.ndarray) -> dict:
             best["normalized_center_distance"] <= .28
             and second["normalized_center_distance"] >= .60
         ):
+            if fixed_center:
+                return center_fallback("빨간 사각형 후보가 여러 개여서 확인을 보류했습니다.")
             APP_LOG.warning(
                 "[현재위치][5/5] 검출보류 status=ambiguous "
                 "1순위=%s 2순위=%s 중심선택기준=(1순위<=0.28,2순위>=0.60)",
@@ -190,6 +221,9 @@ def find_red_marker(image: np.ndarray) -> dict:
         **result,
         "status": "candidate",
         "point": point,
+        "point_source": "red_marker",
+        "red_marker_confirmed": True,
+        "detected_marker_point": point,
         "marker_bbox": best["bbox"],
         "center_offset_px": [
             round(point[0] - canvas_center[0], 1),

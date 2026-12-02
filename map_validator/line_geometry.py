@@ -33,7 +33,49 @@ class _Line:
         return self.a, self.b
 
 
-def _canvas(image: np.ndarray) -> tuple[int, int]:
+def _viewport_edges(image: np.ndarray) -> tuple[int, int] | None:
+    """Locate the fixed UI/map transitions, not the longest dark map run.
+
+    Neutral gray UI bands are distinct from the black drawing background.
+    Only look for the upper/lower transitions in their respective outer
+    portions of the window. Interior road/label rows do not split the map.
+    Both boundaries must be supported before the centre can be trusted.
+    """
+    h, w = image.shape[:2]
+    if h < 100 or w < 80:
+        return None
+    high = image.max(axis=2).astype(np.int16)
+    low = image.min(axis=2).astype(np.int16)
+    neutral = np.mean((high - low <= 25) & (low >= 32), axis=1) >= .65
+    black = high < 30
+    side = max(1, round(w * .15))
+    map_row = ((black.mean(axis=1) >= .50) |
+               ((black[:, :side].mean(axis=1) >= .55) &
+                (black[:, -side:].mean(axis=1) >= .55)))
+
+    # Require a band of supporting rows on either side of the transition.
+    # The first/last row itself must be consistent with the chosen boundary.
+    tops = [
+        y for y in range(max(5, round(h * .08)), min(h-5, round(h * .45)))
+        if neutral[y-1] and map_row[y]
+        and np.count_nonzero(neutral[y-5:y]) >= 3
+        and np.count_nonzero(map_row[y:y+5]) >= 3
+    ]
+    bottoms = [
+        y for y in range(max(5, round(h * .70)), h-4)
+        if map_row[y-1] and neutral[y]
+        and np.count_nonzero(map_row[y-5:y]) >= 3
+        and np.count_nonzero(neutral[y:y+5]) >= 3
+    ]
+    if not tops or not bottoms:
+        return None
+    top, bottom = tops[0], bottoms[-1]
+    if bottom-top < round(h*.45):
+        return None
+    return top, bottom
+
+
+def _canvas(image: np.ndarray, *, diagnostics: dict | None = None) -> tuple[int, int]:
     """Identify the dark map viewport, bridging short internal bright bands.
 
     The map can contain long horizontal road markings and status text. Such
@@ -42,6 +84,16 @@ def _canvas(image: np.ndarray) -> tuple[int, int]:
     edges by padding. A nearly all-bright band is treated as a UI separator.
     """
     h, w = image.shape[:2]
+    viewport = _viewport_edges(image)
+    if viewport is not None:
+        if diagnostics is not None:
+            diagnostics.update(method="ui_viewport_edges", edges_confirmed=True)
+        logging.getLogger(__name__).info(
+            "[CANVAS_ANALYSIS] method=ui_viewport_edges image=%dx%d canvas_y=%s edges_confirmed=True",
+            w, h, viewport,
+        )
+        return viewport
+
     dark = np.mean(np.max(image, axis=2) < 82, axis=1)
     good = dark >= 0.52
     max_gap = max(8, round(h * .05))
@@ -77,8 +129,11 @@ def _canvas(image: np.ndarray) -> tuple[int, int]:
     if fallback:
         best = (max(0, int(h * .15)), max(1, int(h * .97)))
 
+    if diagnostics is not None:
+        diagnostics.update(method="ratio_fallback" if fallback else "dark_rows_fallback",
+                           edges_confirmed=False)
     logging.getLogger(__name__).info(
-        "[CANVAS_ANALYSIS] image=%dx%d dark_row_threshold=0.52 "
+        "[CANVAS_ANALYSIS] method=dark_rows_fallback image=%dx%d dark_row_threshold=0.52 "
         "max_gap_px=%d min_gap_dark_median=%.2f raw_best=%s "
         "raw_runs=%d merged_runs=%d bridged_gap_count=%d bridged_gaps=%s "
         "canvas_y=%s fallback=%s",
