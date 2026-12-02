@@ -10,6 +10,7 @@ import cv2
 import numpy as np
 
 from ..findings import unknown
+from ..line_grouping import group_line_segments
 from .color_config import hsv_mask
 
 
@@ -87,32 +88,49 @@ def local_white_marking_candidates(
                 "classification_status": "unclassified",
             })
 
-    # No truncation/grouping: preserve every Hough fragment for a later
-    # category-ordered detector to reconsider against the untouched raw image.
+    # Keep every raw W fragment, but display only one representative per
+    # connected, collinear group. This is geometry, not lane classification.
     candidates.sort(key=lambda item: item["length_px"], reverse=True)
     for number, segment in enumerate(candidates, 1):
-        label = f"W{number}"
-        segment["candidate_id"] = label
+        segment["candidate_id"] = f"W{number}"
         a, b = segment["endpoints"]
+        segment["point"] = [round((a[0] + b[0]) / 2), round((a[1] + b[1]) / 2)]
+    rules = {
+        "angle_tolerance_deg": 8.0,
+        "perpendicular_tolerance_px": 2.5,
+        "max_gap_px": 12.0,
+    }
+    groups = group_line_segments(candidates, **rules)
+    lookup = {}
+    for number, group in enumerate(groups, 1):
+        group["group_id"] = f"WG{number}"
+        group["classification_status"] = "unclassified"
+        a, b = group["endpoints"]
+        pa, pb = tuple(round(v) for v in a), tuple(round(v) for v in b)
         px, py = round((a[0] + b[0]) / 2), round((a[1] + b[1]) / 2)
-        segment["point"] = [px, py]
-        cv2.line(overlay, tuple(a), tuple(b), (205, 75, 245), 1, cv2.LINE_AA)
-        cv2.circle(overlay, (px, py), 4, (205, 75, 245), -1, cv2.LINE_AA)
-        # Small labels avoid entirely obscuring the raw line evidence.
-        tx = max(2, min(px + 6, width - 35))
-        ty = max(10, min(py - 5, height - 5))
-        cv2.putText(overlay, label, (tx, ty),
-                    cv2.FONT_HERSHEY_SIMPLEX, .37, (230, 190, 255),
-                    1, cv2.LINE_AA)
+        group["point"] = [px, py]
+        for member in group["member_ids"]:
+            lookup[member] = group["group_id"]
+        cv2.line(overlay, pa, pb, (205, 75, 245), 2, cv2.LINE_AA)
+        label = group["group_id"]
+        (tw, th), baseline = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, .43, 1)
+        tx = max(2, min(px + 5, width - tw - 3))
+        ty = max(th + 2, min(py - 5, height - baseline - 2))
+        cv2.rectangle(overlay, (tx - 1, ty - th - 1),
+                      (tx + tw + 1, ty + baseline + 1), (20, 20, 20), -1)
+        cv2.putText(overlay, label, (tx, ty), cv2.FONT_HERSHEY_SIMPLEX,
+                    .43, (230, 190, 255), 1, cv2.LINE_AA)
+    for segment in candidates:
+        segment["group_id"] = lookup[segment["candidate_id"]]
 
     return {
         "value": None,
         "confidence": None,
-        "method": "white_hsv_raw_hough_candidates_v1",
+        "method": "white_hsv_grouped_hough_candidates_v2",
         "classification_status": "unclassified",
         "stage": "detect_color_only",
         "reason": (
-            "흰색 선 조각을 분류하지 않고 모두 표시했습니다. "
+            "흰색 선 조각을 동일 직선 후보로 그룹화하여 표시했습니다. "
             "실선·점선·문자·기타 오브젝트 여부는 후속 검수 대상입니다."
             if candidates else
             "ROI에서 흰색 선 조각을 찾지 못했습니다. 흰색 오브젝트 없음으로 확정하지 않습니다."
@@ -120,11 +138,14 @@ def local_white_marking_candidates(
         "roi": [x0, y0, x1, y1],
         "line_candidates": candidates,
         "total_segments": len(candidates),
-        "shown_segments": len(candidates),
+        "shown_segments": 0,
+        "retained_segments": len(candidates),
         "omitted_segments": 0,
-        "line_groups": [],
-        "group_count": 0,
-        "grouping_complete": False,
+        "line_groups": groups,
+        "group_count": len(groups),
+        "shown_groups": len(groups),
+        "grouping_rules": rules,
+        "grouping_complete": True,
         "excluded_objects": (
             list(excluded_objects) if excluded_objects is not None
             else (["unspecified_white_mask"] if exclude_mask is not None else [])
