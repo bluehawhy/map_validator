@@ -1,7 +1,7 @@
-"""Connected-colour U# guidance and P# approach-path review candidates.
+"""Connected-colour route and guidance review candidates.
 
-Both detectors share a configured exact RGB palette but use independent,
-vehicle-relative ROIs. Curved and branched line components are retained.
+U/E/Q share an exact blue mask and are separated by measured thickness.
+P and I use independent colours; GUIDE/PATH ROIs remain vehicle-relative.
 No route direction or real-road semantics are automatically approved.
 """
 from __future__ import annotations
@@ -12,6 +12,7 @@ import numpy as np
 from ..findings import unknown
 from .blue_palette import blue_palette, blue_color_mask
 from .candidate_rgb import component_rgb_diagnostics
+from .line_width import measure_line_width, classify_shared_blue
 
 
 def _unknown(reason: str, kind: str) -> dict:
@@ -110,17 +111,18 @@ def _connected_groups(
     image: np.ndarray, point: list[float] | None,
     overlay: np.ndarray, *,
     canvas_bounds: list[int] | None = None,
-    name: str, identifier: str, border_name: str,
+    name: str, identifier: str, border_name: str, paint: bool = True,
 ) -> dict:
     if point is None:
         return _unknown("현재 위치가 확인되지 않았습니다.", name)
     settings = blue_palette()
-    roi_keys = {"guidance":"guidance_roi","approach_path":"approach_roi"}
+    roi_keys = {"guidance":"guidance_roi","approach_path":"approach_roi",
+                "intersection_path":"guidance_roi"}
     scope = settings[roi_keys[name]]
     if canvas_bounds is None or len(canvas_bounds) != 4:
         return _unknown(f"{border_name} 도면 경계를 찾지 못했습니다.",name)
     roi = (_guidance_roi(image,point,canvas_bounds,scope)
-           if name=="guidance" else
+           if name in ("guidance", "intersection_path") else
            _vehicle_roi(image,point,canvas_bounds,scope))
     if roi is None:
         return _unknown(f"{border_name} 범위가 유효하지 않습니다.",name)
@@ -155,6 +157,7 @@ def _connected_groups(
         contours, _ = cv2.findContours(
             component, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
         )
+        exact_component = cv2.bitwise_and(mask[y:y+h, x:x+w], component)
         candidates.append({
             "color": name,
             "label": settings["colors"][name]["label"],
@@ -165,6 +168,11 @@ def _connected_groups(
             "original_color_pixels": int(cv2.countNonZero(
                 cv2.bitwise_and(mask[y:y+h, x:x+w], component)
             )),
+            "width_analysis": measure_line_width(
+                exact_component, (x0+x, y0+y),
+                touches_roi_edge=(x == 0 or y == 0 or x+w == source.shape[1]
+                                  or y+h == source.shape[0]),
+            ),
             "rgb_analysis": component_rgb_diagnostics(
                 image, component, mask[y:y+h, x:x+w],
                 (x0+x, y0+y), list(settings["colors"][name]["rgb"]),
@@ -172,7 +180,8 @@ def _connected_groups(
             "_contours": contours, "_origin": (x0+x, y0+y),
         })
     candidates.sort(key=lambda item: (item["bbox"][1], item["bbox"][0]))
-    stroke = (235, 85, 210) if name == "guidance" else (220, 190, 135)
+    stroke = {"guidance": (235, 85, 210), "approach_path": (220, 190, 135),
+              "intersection_path": (0, 160, 255)}[name]
     for i, item in enumerate(candidates, 1):
         item["candidate_id"] = f"{identifier}{i}"
         item["group_id"] = item["candidate_id"]  # old UI/JSON key compatibility
@@ -183,7 +192,8 @@ def _connected_groups(
         item["contours"] = [
             (contour.reshape(-1, 2) + offset).tolist() for contour in contours
         ]
-        _paint_candidate(overlay, item, contours, origin, stroke)
+        if paint:
+            _paint_candidate(overlay, item, contours, origin, stroke)
     return {
         "value": None, "confidence": None,
         "method": "exact_rgb_connected_blue_v2",
@@ -218,13 +228,64 @@ def _connected_groups(
     }
 
 
+def local_guidance_and_exit_path_candidates(
+    image: np.ndarray, point: list[float] | None, overlay: np.ndarray,
+    *, canvas_bounds: list[int] | None = None,
+) -> tuple[dict, dict, dict]:
+    """Scan the shared exact blue once and partition, retaining source IDs."""
+    raw = _connected_groups(
+        image, point, overlay, canvas_bounds=canvas_bounds,
+        name="guidance", identifier="U", border_name="GUIDE ROI", paint=False,
+    )
+    rules = dict(blue_palette()["shared_blue_width"])
+    by_type = {"guidance": [], "exit_path": [], "width_undetermined": []}
+    names = {"guidance": ("U", "유도선", (235, 85, 210)),
+             "exit_path": ("E", "진출 경로", (255, 150, 60)),
+             "width_undetermined": ("Q", "굵기 판단 보류", (155, 155, 155))}
+    for item in raw["groups"]:
+        kind, reason = classify_shared_blue(item["width_analysis"], rules)
+        prefix, label, stroke = names[kind]
+        original_id = item["candidate_id"]
+        candidate = {**item, "source_candidate_id": original_id,
+                     "candidate_id": prefix + original_id[1:],
+                     "group_id": prefix + original_id[1:],
+                     "label": label, "width_classification": kind,
+                     "width_classification_reason": reason,
+                     "width_rules": rules}
+        by_type[kind].append(candidate)
+        contours = [np.asarray(c, dtype=np.int32).reshape(-1, 1, 2)
+                    for c in candidate["contours"]]
+        _paint_candidate(overlay, candidate, contours, (0, 0), stroke)
+    results = []
+    for kind, groups in by_type.items():
+        _, label, _ = names[kind]
+        result = {**raw, "method": "exact_rgb_connected_width_partition_v1",
+                  "object_type": kind, "groups": groups, "group_count": len(groups),
+                  "color_counts": {kind: len(groups)}, "width_rules": rules,
+                  "shared_blue_candidate_count": len(raw["groups"])}
+        if raw.get("roi") is not None:
+            result["reason"] = f"공유 파란색 연결 후보를 굵기로 분리: {label} {len(groups)}개 (사람 검수 필요)."
+        results.append(result)
+    return tuple(results)
+
+
 def local_guidance_line_candidates(
     image: np.ndarray, point: list[float] | None, overlay: np.ndarray,
     *, canvas_bounds: list[int] | None = None,
 ) -> dict:
+    guidance, _, _ = local_guidance_and_exit_path_candidates(
+        image, point, overlay, canvas_bounds=canvas_bounds,
+    )
+    return guidance
+
+
+def local_intersection_path_candidates(
+    image: np.ndarray, point: list[float] | None, overlay: np.ndarray,
+    *, canvas_bounds: list[int] | None = None,
+) -> dict:
     return _connected_groups(
-        image,point,overlay,canvas_bounds=canvas_bounds,
-        name="guidance",identifier="U",border_name="GUIDE ROI",
+        image, point, overlay, canvas_bounds=canvas_bounds,
+        name="intersection_path", identifier="I", border_name="GUIDE ROI",
     )
 
 

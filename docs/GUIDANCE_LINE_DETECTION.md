@@ -79,3 +79,11 @@
 - `map_validator/analysis/input_tool/local_stop_line.py`에서 `detect_stop_line_reference`를 삭제하고 `guide_roi`, `stop_reference` 인수와 연결된 계산을 제거한다. `local_guidance_line.py`에서도 `stop_line_y`, `stop_reference` 인수를 제거한다. `individual_capture.py`는 동일한 `point`와 `canvas_bounds`를 세 검출기에 각각 전달한다. JSON의 `stop_line_reference` 최상위 필드는 새 분석 결과에서 제거하며, 검사 목적 외부 원본 PNG와 이전 분석 이력은 보존한다.
 - 기존 S/G 및 A 공통 STOP ROI, U GUIDE, P PATH, C/W의 내부 후보 검출(`candidate_search_bounds`)은 유지한다. LINE ROI 테두리는 복구하지 않는다. 또한 정지선 검출의 선 길이 계산에서 이미지 크기 변수의 기존 불일치(`height,width` 미정의)를 `h,w`로 바로잡는다.
 - **검증 상태:** 원격 소스·호출 관계 정적 확인만 실시. Windows 현장 실행·자동 테스트 및 테스트 코드 추가는 요청받지 않아 수행하지 않았다.
+
+## 2026-12-02 공유 파랑 굵기 분리와 경로 후보 (현행)
+
+- 사용자 확인: 하늘색 진입 경로 P, 주황색 교차로 경로 I, 파란색 진출 경로 E. 유도선 U와 E는 RGB(0,128,255)를 공유한다. P RGB(121,171,255), I RGB(255,128,0)는 기존 문서의 색상값을 초기 기준으로 사용하며 I는 현장 재확인이 필요하다.
+- GUIDE ROI의 동일 파랑 연결 성분을 한 번만 검출한다. 원래 RGB 마스크와 성분의 교집합에서 L2 distance transform의 3×3 국소 최대 지점 거리로 굵기(2×거리−1px)를 근사한다. closing으로 생성된 픽셀, 경계 상자 폭, 주변 RGB는 굵기 분류에 사용하지 않는다.
+- `blue_markings.shared_blue_width.split_width_px` 초기 실험값 7px. 중앙값 미만 U, 이상 E. 표본 3개 미만 또는 25/75백분위가 경계 양쪽이면 Q(굵기 보류). 줌/해상도/기울기/ROI 잘림에 따라 달라질 수 있어 현장 검증 전 확정하지 않는다. U/E/Q는 기존 공유색 후보의 숫자를 유지하여 비교 가능하게 한다.
+- INFO `[WIDTH_ANALYSIS]`: 촬영 버전, 후보와 원래 U 번호, RGB 유형, 분류 사유, 경계 상자, 최소/최대/평균/중앙값/표준편차/25·75백분위, X/Y 5구간, 표본 수, ROI 경계 접촉 여부. JSON의 `width_analysis.width_samples_px`에 좌표별 굵기 전체 저장. P/I도 동일 측정 로그를 남긴다. 기존 RGB 로그 유지.
+- `checks.guidance_lines`, `checks.exit_paths`, `checks.width_undetermined_paths`, `checks.intersection_paths`, `checks.approach_paths` 및 선택형 오버레이/상세 UI를 분리한다. I/E/Q는 기존 GUIDE ROI 공유, P는 기존 PATH ROI 유지. 원본 PNG·다른 검출기·사람 최종 판정은 변경하지 않는다. Windows 현장 확인 및 자동 테스트 미실행.

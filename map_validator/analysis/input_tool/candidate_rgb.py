@@ -164,8 +164,11 @@ def attach_candidate_rgb_diagnostics(image, checks, logger, revision):
     for key, finding in checks.items():
         if key == "ui_text_exclusion" or not isinstance(finding, dict):
             continue
-        if key in ("stop_line", "guidance_lines", "approach_paths"):
-            name = {"stop_line":"stop_line", "guidance_lines":"guidance", "approach_paths":"approach_path"}[key]
+        if key in ("stop_line", "guidance_lines", "approach_paths", "exit_paths",
+                   "width_undetermined_paths", "intersection_paths"):
+            name = {"stop_line":"stop_line", "guidance_lines":"guidance",
+                    "approach_paths":"approach_path", "exit_paths":"guidance",
+                    "width_undetermined_paths":"guidance", "intersection_paths":"intersection_path"}[key]
             reference = {"rgb": palette["colors"][name]["rgb"],
                          "tolerance_per_channel": palette["tolerance_per_channel"]}
         elif key == "center_line":
@@ -192,6 +195,14 @@ def attach_candidate_rgb_diagnostics(image, checks, logger, revision):
                         diag = _geometry_diagnostics(image, candidate, reference, paths)
                     if diag is None:
                         continue
+                    width = candidate.get("width_analysis")
+                    if width is not None:
+                        summary = {k: v for k, v in width.items() if k != "width_samples_px"}
+                        logger.info("[WIDTH_ANALYSIS] revision=%s type=%s candidate=%s source=%s bbox=%s classification=%s reason=%s rules=%s width=%s",
+                                    revision, key, cid, candidate.get("source_candidate_id", cid),
+                                    candidate.get("bbox"), candidate.get("width_classification", key),
+                                    candidate.get("width_classification_reason"), candidate.get("width_rules"),
+                                    json.dumps(summary, ensure_ascii=False, separators=(",", ":")))
                     # Keep complete histograms in JSON; log compact per-position summaries.
                     candidate["rgb_analysis"] = diag
                     logger.info("[RGB_ANALYSIS] revision=%s type=%s stage=%s candidate=%s geometry=%s reference=%s sampling=%s profiles=%s",

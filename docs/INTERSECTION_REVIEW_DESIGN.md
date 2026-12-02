@@ -435,3 +435,11 @@ output.directory/
 - S/G, Y/CG/C, W/WG(제외 전·후 포함), U/P, A 후보마다 `rgb_analysis`를 저장한다. 직선은 실제 구성 선분 중심 및 주변 2px, U/P는 closing 이후 연결 성분과 원래 검출 마스크의 교집합 및 주변 2px, A는 후보 다각형을 각각 분석한다.
 - 대표 RGB, 빈도·비율, 채널별 최소/최대, 고유 색 수, RGB 기준 일치율(정확값 기준이 있을 때), X/Y 5구간 및 직선의 진행축 5구간을 기록한다. INFO 로그 `[RGB_ANALYSIS]`는 상위 8개 RGB와 구간별 대표색을, JSON은 전체 분포를 기록한다.
 - 직선의 주변 기준색 픽셀은 진단용 재계산이며 기존 검출 마스크의 실제 픽셀과 동일하다고 간주하지 않는다. 배경·교차 선·안티앨리어싱은 별도 주변 분포에 포함될 수 있다. 촬영/검수 판단 및 원본 PNG는 변경하지 않는다.
+
+## 2026-12-02 공유 파랑 굵기 분리와 경로 후보 (현행)
+
+- 사용자 확인: 하늘색 진입 경로 P, 주황색 교차로 경로 I, 파란색 진출 경로 E. 유도선 U와 E는 RGB(0,128,255)를 공유한다. P RGB(121,171,255), I RGB(255,128,0)는 기존 문서의 색상값을 초기 기준으로 사용하며 I는 현장 재확인이 필요하다.
+- GUIDE ROI의 동일 파랑 연결 성분을 한 번만 검출한다. 원래 RGB 마스크와 성분의 교집합에서 L2 distance transform의 3×3 국소 최대 지점 거리로 굵기(2×거리−1px)를 근사한다. closing으로 생성된 픽셀, 경계 상자 폭, 주변 RGB는 굵기 분류에 사용하지 않는다.
+- `blue_markings.shared_blue_width.split_width_px` 초기 실험값 7px. 중앙값 미만 U, 이상 E. 표본 3개 미만 또는 25/75백분위가 경계 양쪽이면 Q(굵기 보류). 줌/해상도/기울기/ROI 잘림에 따라 달라질 수 있어 현장 검증 전 확정하지 않는다. U/E/Q는 기존 공유색 후보의 숫자를 유지하여 비교 가능하게 한다.
+- INFO `[WIDTH_ANALYSIS]`: 촬영 버전, 후보와 원래 U 번호, RGB 유형, 분류 사유, 경계 상자, 최소/최대/평균/중앙값/표준편차/25·75백분위, X/Y 5구간, 표본 수, ROI 경계 접촉 여부. JSON의 `width_analysis.width_samples_px`에 좌표별 굵기 전체 저장. P/I도 동일 측정 로그를 남긴다. 기존 RGB 로그 유지.
+- `checks.guidance_lines`, `checks.exit_paths`, `checks.width_undetermined_paths`, `checks.intersection_paths`, `checks.approach_paths` 및 선택형 오버레이/상세 UI를 분리한다. I/E/Q는 기존 GUIDE ROI 공유, P는 기존 PATH ROI 유지. 원본 PNG·다른 검출기·사람 최종 판정은 변경하지 않는다. Windows 현장 확인 및 자동 테스트 미실행.

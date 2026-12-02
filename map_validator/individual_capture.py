@@ -19,7 +19,8 @@ from .analysis.input_tool.local_stop_line import (
 )
 from .analysis.input_tool.local_center_line import local_center_line_candidates
 from .analysis.input_tool.local_guidance_line import (
-    local_guidance_line_candidates, paint_guidance_roi_border,
+    local_guidance_and_exit_path_candidates, paint_guidance_roi_border,
+    local_intersection_path_candidates,
     local_approach_path_candidates, paint_approach_roi_border,
 )
 from .analysis.input_tool.local_white_marking import local_white_marking_candidates
@@ -210,7 +211,10 @@ def capture_and_analyze(
     bounds = marker.get("canvas_bounds")
     # All three ROIs use the same red marker and black canvas bounds.
     # None of their boundaries depend on a detected line or another ROI.
-    guide_lines = local_guidance_line_candidates(
+    guide_lines, exit_paths, undecided_blue = local_guidance_and_exit_path_candidates(
+        input_tool_image, point, overlay, canvas_bounds=bounds,
+    )
+    intersection_paths = local_intersection_path_candidates(
         input_tool_image, point, overlay, canvas_bounds=bounds,
     )
     stop_line = local_stop_line_candidates(
@@ -311,8 +315,10 @@ def capture_and_analyze(
             20, len(failures),
         )
     APP_LOG.info(
-        "[개별촬영][유도선/경로] U=%s P=%s",
-        guide_lines.get("group_count",0),approach_paths.get("group_count",0),
+        "[개별촬영][유도선/경로] U=%s P=%s I=%s E=%s Q=%s",
+        guide_lines.get("group_count",0), approach_paths.get("group_count",0),
+        intersection_paths.get("group_count",0), exit_paths.get("group_count",0),
+        undecided_blue.get("group_count",0),
     )
     APP_LOG.info(
         "[개별촬영][UI문자] 제외영역=%s 흰색제외픽셀=%s 원본W=%s 문자제외후W=%s",
@@ -378,6 +384,9 @@ def capture_and_analyze(
         "checks": {"stop_line": stop_line, "center_line": center_line,
                    "guidance_lines": guide_lines,
                    "approach_paths": approach_paths,
+                   "intersection_paths": intersection_paths,
+                   "exit_paths": exit_paths,
+                   "width_undetermined_paths": undecided_blue,
                    "ui_text_exclusion": ui_text, "road_arrows": road_arrows,
                    "white_marking_candidates_raw": raw_white,
                    "white_marking_candidates_after_ui": after_ui,
@@ -411,6 +420,12 @@ def capture_and_analyze(
                 "candidate_count": guide_lines.get("group_count", 0),
                 "border": "GUIDE ROI (magenta)",
             },
+            **{name: {"roi": finding.get("roi"),
+                      "candidate_count": finding.get("group_count", 0),
+                      "border": "GUIDE ROI (shared)"}
+               for name, finding in (("intersection_path_I", intersection_paths),
+                                     ("exit_path_E", exit_paths),
+                                     ("width_undetermined_Q", undecided_blue))},
             "approach_path_P": {
                 "roi": approach_paths.get("roi"),
                 "candidate_count": approach_paths.get("group_count", 0),
@@ -420,7 +435,7 @@ def capture_and_analyze(
         "human_review": "requires_human_review",
         "warning": (
             "빨간 표시는 현재 사용자 위치의 화면 좌표 후보입니다. 실제 지도 좌표·진행 방향은 "
-            "추정하지 않습니다. 정지선 S/G·중앙선 C·유도선 U·진입 경로 P·노면화살표 A·흰선 W 후보는 사람 검수가 필요합니다."
+            "추정하지 않습니다. 정지선 S/G·중앙선 C·유도선 U·진입 경로 P·교차로 경로 I·진출 경로 E·굵기 보류 Q·노면화살표 A·흰선 W 후보는 사람 검수가 필요합니다."
         ),
     }
     attach_candidate_rgb_diagnostics(

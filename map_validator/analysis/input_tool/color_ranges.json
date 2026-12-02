@@ -116,7 +116,7 @@
   },
   "blue_markings": {
     "coordinate_space": "RGB",
-    "description": "교차로의 파란색 계열 4종을 RGB 정확값으로 독립 분류. 교차로 외곽선은 검출 마스크에서 제외하되 원본 보존.",
+    "description": "정확 RGB 기반 교차로 표시 및 경로 분류. 동일 파랑은 굵기로 구분.",
     "tolerance_per_channel": 0,
     "colors": {
       "intersection_outline": {
@@ -134,8 +134,8 @@
           128,
           255
         ],
-        "role": "U",
-        "label": "유도선"
+        "role": "U/E/Q",
+        "label": "유도선/진출 경로 공유 파랑"
       },
       "stop_line": {
         "rgb": [
@@ -154,6 +154,15 @@
         ],
         "role": "P",
         "label": "교차로 진입 전 경로선"
+      },
+      "intersection_path": {
+        "rgb": [
+          255,
+          128,
+          0
+        ],
+        "role": "I",
+        "label": "교차로 경로"
       }
     },
     "connectivity": 8,
@@ -180,7 +189,7 @@
       "anchor": "current_position_red_marker",
       "note": "PATH는 현재 위치 Y-도면높이45%에서 Y+4px. 시작 위치를 아래 기준으로 독립 산출."
     },
-    "notes": "유도선 RGB(0,128,255)와 진파랑 RGB(0,0,255)을 혼동하지 않는다. 색이 정확히 일치한 픽셀만 1차 검출. 글자/안티앨리어싱으로 인한 추가 색은 현장 검수 뒤 별도 보정.",
+    "notes": "동일 파랑 RGB(0,128,255)는 U/E/Q로 굵기 분류. 진파랑 RGB(0,0,255)은 제외. 주황 RGB(255,128,0)은 과거 문서 기반 초기 I 기준. 모든 색상 오차는 0 유지.",
     "stop_roi": {
       "half_width_fraction": 0.18,
       "above_position_fraction": 0.455,
@@ -195,6 +204,11 @@
         "road_arrow_A"
       ],
       "note": "STOP 상단은 현재위치 Y-도면높이45.5% (GUIDE 상방 65%의 약 70%에 해당). GUIDE ROI 계산값은 사용하지 않음."
+    },
+    "shared_blue_width": {
+      "split_width_px": 7,
+      "min_samples": 3,
+      "note": "임시 픽셀 굵기 기준. 중앙값 7px 이상 E, 미만 U; 25~75 백분위가 경계 양쪽이면 Q. 주변 RGB는 미사용. 줌별 현장 보정 필요."
     }
   }
 }

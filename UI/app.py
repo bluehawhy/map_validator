@@ -1034,6 +1034,9 @@ class MainWindow(QMainWindow):
             guide_groups = guide.get("groups", [])
             paths = result.get("checks", {}).get("approach_paths", {})
             path_groups = paths.get("groups", [])
+            intersection_groups = result.get("checks", {}).get("intersection_paths", {}).get("groups", [])
+            exit_groups = result.get("checks", {}).get("exit_paths", {}).get("groups", [])
+            width_unknown_groups = result.get("checks", {}).get("width_undetermined_paths", {}).get("groups", [])
             arrow_candidates = result.get("checks", {}).get("road_arrows", {})
             arrow_items = arrow_candidates.get("candidates", [])
             original_white = result.get("checks", {}).get("white_marking_candidates_raw")
@@ -1073,6 +1076,8 @@ class MainWindow(QMainWindow):
                 f"{center_line.get('first_pass_group_count', '미확인')}개 "
                 f"→ 2차 포인트 {len(center_points)}개 "
                 f"· 유도선 U {len(guide_groups)}개 · 진입 경로 P {len(path_groups)}개 "
+                f"· 교차로 경로 I {len(intersection_groups)}개 · 진출 경로 E {len(exit_groups)}개 "
+                f"· 굵기 보류 Q {len(width_unknown_groups)}개 "
                 f"· {white_status} · 사람 검수 필요"
             )
             details = [
@@ -1208,7 +1213,7 @@ class MainWindow(QMainWindow):
                     f"ROI {spec.get('roi')} · {spec.get('border')}"
                 )
             details.append("※ 교차로 외곽 RGB(0,0,255)는 검출 후보에서 제외하며 원본 유지")
-            details.append("── 유도선 파랑 RGB(0,128,255) 연결 그룹 (U) ──")
+            details.append("── 유도선 파랑 RGB(0,128,255) · 얇은 후보 (U) ──")
             details.append(
                 f"유도선: {guide.get('reason', '과거 기록 또는 분석 보류')}"
             )
@@ -1227,7 +1232,8 @@ class MainWindow(QMainWindow):
                     f"RGB {group['color_rgb']} · 중심 {group['point']}px · "
                     f"외곽 {group['bbox']} · 연결 영역 "
                     f"{group['connected_pixels']}px · 실제 색상 픽셀 "
-                    f"{group['original_color_pixels']}px"
+                    f"{group['original_color_pixels']}px · 굵기 중앙값 "
+                    f"{group.get('width_analysis', {}).get('width_median_px')}px"
                 )
             details.append("── 진입 전 경로선 RGB(121,171,255) 연결 그룹 (P) ──")
             details.append(
@@ -1240,6 +1246,17 @@ class MainWindow(QMainWindow):
                     f"  {group['candidate_id']}: 대표점 {group['point']}px · "
                     f"외곽 {group['bbox']} · 연결 픽셀 {group['connected_pixels']}"
                 )
+            for title, items in (("교차로 경로 (I)", intersection_groups),
+                                 ("진출 경로 (E)", exit_groups),
+                                 ("굵기 판단 보류 (Q)", width_unknown_groups)):
+                details.append(f"── {title} · {len(items)}개 ──")
+                for group in items:
+                    details.append(
+                        f"  {group['candidate_id']}: RGB {group['color_rgb']} · "
+                        f"외곽 {group['bbox']} · 굵기 중앙값 "
+                        f"{group.get('width_analysis', {}).get('width_median_px')}px · "
+                        f"원본 후보 {group.get('source_candidate_id', group['candidate_id'])}"
+                    )
             if road_arrows := (arrow_candidates if arrow_candidates else None):
                 details.append("── 노면화살표 검출 후보 (A · 검수 필요) ──")
                 details.append(
@@ -1339,7 +1356,7 @@ class MainWindow(QMainWindow):
                 "※ 선 후보는 정지선 확정이 아닙니다. 횡단보도/도로 경계를 구별하세요.",
                 "※ A는 회색/초록/흰색으로 검출한 화살표 후보이며, 제외 전 W는 JSON에 보존합니다. 최종 판정은 수동입니다.",
                 "※ 노란 선/포인트는 중앙선 검수용 후보이며 실제 중앙선 2개·4개를 확정하지 않습니다.",
-                "※ U#/P#는 지정 RGB의 연결 집합 후보입니다. 실제 유도선·진입 경로로 확정하지 않습니다.",
+                "※ U/E/Q는 공유 파랑의 굵기 분류 후보, P/I는 색상 후보입니다. 실제 도로 구조는 사람이 판단합니다.",
                 f"원본: {result['input_tool_image']}",
                 "근거: 원본 + 선택형 후보 오버레이",
                 "원시 선분: 근거 이미지의 디버그 그룹에서 선택",

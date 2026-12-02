@@ -87,6 +87,9 @@ def build_overlay_candidates(record: dict) -> list[dict]:
     for key, category, color in (
         ("guidance_lines", "유도선 (U)", "#d255eb"),
         ("approach_paths", "진입 경로 (P)", "#87bedc"),
+        ("intersection_paths", "교차로 경로 (I)", "#ffa000"),
+        ("exit_paths", "진출 경로 (E)", "#3c96ff"),
+        ("width_undetermined_paths", "굵기 판단 보류 (Q)", "#aaaaaa"),
     ):
         for group in (checks.get(key) or {}).get("groups", []):
             label = group.get("candidate_id") or group.get("group_id")
