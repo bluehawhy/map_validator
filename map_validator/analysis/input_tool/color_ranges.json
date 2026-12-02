@@ -230,6 +230,14 @@
       "duplicate_max_unique_orange_px": 8,
       "duplicate_max_length_delta_px": 8,
       "duplicate_note": "동일 진입/시작점/진출/종료점 그룹 내 양방향 선형 최대거리 3px, 각 후보 고유 주황 중심선 길이 8px 이하, 내부 총길이 차 8px 이하일 때만 중복 후보로 정리. 실측 우선, 추정 길이 최소화. 현장 보정 필요."
+    },
+    "approach_arrow_bridge": {
+      "max_gap_px": 120,
+      "max_angle_deg": 20,
+      "width_delta_px": 3,
+      "width_delta_fraction": 0.35,
+      "min_arrow_coverage": 0.65,
+      "note": "동일 P 선형의 화살표 가림 연결 후보: 양끝 접선·화살표 장축, 굵기, 회전 사각형 겹침, 양끝 유일한 대응 조건. 초기 현장 보정값."
     }
   }
 }

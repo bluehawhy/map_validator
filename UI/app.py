@@ -1393,11 +1393,19 @@ class MainWindow(QMainWindow):
                 f"후보 {paths.get('group_count', 0)}개 · "
                 f"{paths.get('reason', '판단 보류')}"
             )
+            merge = paths.get("arrow_merge")
+            if merge:
+                details.append(f"화살표 가림 병합: 원시 P {merge['raw_count']}개 → 최종 P {merge['merged_count']}개")
             for group in path_groups:
                 details.append(
                     f"  {group['candidate_id']}: 대표점 {group['point']}px · "
                     f"외곽 {group['bbox']} · 연결 픽셀 {group['connected_pixels']}"
                 )
+                for bridge in group.get("arrow_bridges", []):
+                    details.append(
+                        f"    추정 연결: {bridge['from_member']} ↔ {bridge['to_member']} "
+                        f"({bridge['arrow_id']}, {bridge['gap_px']}px, 화살표 겹침 {bridge['coverage']:.0%})"
+                    )
             for title, items in (("교차로 경로 (I)", intersection_groups),
                                  ("진출 경로 (E)", exit_groups),
                                  ("굵기 판단 보류 (Q)", width_unknown_groups)):

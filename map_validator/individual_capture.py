@@ -37,7 +37,7 @@ from .individual_capture_index import (
 )
 from .individual_evidence import build_overlay_candidates
 from .analysis.input_tool.candidate_rgb import attach_candidate_rgb_diagnostics
-from .analysis.input_tool.route_graph import analyze_routes
+from .analysis.input_tool.route_graph import analyze_routes, merge_arrow_occluded_approaches
 from .stage_types import validate_case_id
 
 MANIFEST = "individual_capture.json"
@@ -277,6 +277,9 @@ def capture_and_analyze(
     )
     road_arrows,arrow_region_exclusion = local_road_arrow_candidates(
         input_tool_image,point,roi=stop_line.get("roi"),
+    )
+    approach_paths = merge_arrow_occluded_approaches(
+        input_tool_image, approach_paths, road_arrows, revision,
     )
     combined_exclusion = cv2.bitwise_or(
         text_white_exclusion,arrow_region_exclusion,

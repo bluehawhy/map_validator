@@ -103,6 +103,11 @@ def build_overlay_candidates(record: dict) -> list[dict]:
                 label += " (기존 경계 상자)"
             add(category, label, color, polygons=outlines, point=group.get("point"),
                 source=group)
+            if key == "approach_paths":
+                for i,bridge in enumerate(group.get("arrow_bridges",[]),1):
+                    add("진입 경로 가림 연결 (추정)",f"{label}-A{i}",color,
+                        paths=[[bridge["from_point"],bridge["to_point"]]],
+                        source=bridge,kind="route")
 
         if key == "exit_paths":
             route_info = record.get("route_analysis", {})
