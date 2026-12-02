@@ -218,8 +218,8 @@ def capture_and_analyze(
             cv2.FONT_HERSHEY_SIMPLEX, .5, (0, 255, 255), 1, cv2.LINE_AA,
         )
     bounds = marker.get("canvas_bounds")
-    # All three ROIs share the current-position candidate and canvas bounds.
-    # None of their boundaries depend on a detected line or another ROI.
+    # ROI scope is configurable per detector; the full-canvas trial keeps
+    # the existing ROI records, labels and marker-based fallback policy.
     guide_lines, exit_paths, undecided_blue = local_guidance_and_exit_path_candidates(
         input_tool_image, point, overlay, canvas_bounds=bounds,
     )
@@ -235,8 +235,10 @@ def capture_and_analyze(
     for finding in (guide_lines, exit_paths, undecided_blue, intersection_paths,
                     stop_line, approach_paths):
         if finding.get("roi") is not None:
-            finding.setdefault("roi_rules", {})["anchor"] = (
-                "viewport_center_fallback" if marker_source == "viewport_center"
+            roi_rules = finding.setdefault("roi_rules", {})
+            roi_rules["anchor"] = (
+                "canvas_bounds" if roi_rules.get("positioning") == "full_canvas"
+                else "viewport_center_fallback" if marker_source == "viewport_center"
                 else "red_marker.point"
             )
     available = [x["roi"] for x in (guide_lines,stop_line,approach_paths)
@@ -247,7 +249,9 @@ def capture_and_analyze(
                     max(x[3] for x in available)]
                    if available else None)
     APP_LOG.info(
-        "[개별촬영][ROI] 기준=%s 현재위치=%s GUIDE=%s STOP=%s PATH=%s C/W내부=%s",
+        "[개별촬영][ROI] scope=%s 기준=%s 현재위치=%s GUIDE=%s STOP=%s PATH=%s C/W내부=%s",
+        {name: finding.get("roi_rules", {}).get("positioning")
+         for name, finding in (("GUIDE", guide_lines), ("STOP", stop_line), ("PATH", approach_paths))},
         marker_source, point, guide_lines.get("roi"),stop_line.get("roi"),
         approach_paths.get("roi"),scan_bounds,
     )

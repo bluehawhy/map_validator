@@ -1,7 +1,7 @@
 """Connected-colour route and guidance review candidates.
 
 U/E/Q share an exact blue mask and are separated by measured thickness.
-P and I use independent colours; GUIDE/PATH ROIs remain vehicle-relative.
+P and I use independent colours; GUIDE/PATH ROI scope is configurable.
 No route direction or real-road semantics are automatically approved.
 """
 from __future__ import annotations
@@ -33,6 +33,8 @@ def _vehicle_roi(image: np.ndarray, point: list[float],
     px,py = map(float,point)
     if not (left <= px < right and top <= py < bottom):
         return None
+    if settings.get("scope") == "full_canvas":
+        return [left,top,right,bottom]
     half = max(int(settings["min_half_width_px"]),
                round((right-left)*float(settings["half_width_fraction"])))
     above = max(int(settings["min_above_px"]),
@@ -61,6 +63,8 @@ def _guidance_roi(
     px, py = float(point[0]), float(point[1])
     if not (canvas_left <= px < canvas_right and canvas_top <= py < canvas_bottom):
         return None
+    if settings.get("scope") == "full_canvas":
+        return [canvas_left,canvas_top,canvas_right,canvas_bottom]
 
     viewport_width = canvas_right - canvas_left
     viewport_height = canvas_bottom - canvas_top
@@ -210,11 +214,12 @@ def _connected_groups(
         "roi_rules": {
             **dict(scope),
             "positioning": (
-                "vehicle_position_independent_offsets"
+                "full_canvas" if scope.get("scope") == "full_canvas"
+                else "vehicle_position_independent_offsets"
             ),
             "position_point_px": [round(float(point[0]), 1), round(float(point[1]), 1)],
             "canvas_bounds": list(map(int, canvas_bounds)),
-            "anchor": "red_marker.point",
+            "anchor": "canvas_bounds" if scope.get("scope") == "full_canvas" else "red_marker.point",
         },
         "palette_source": "color_ranges.json.blue_markings",
         "color_rgb": list(settings["colors"][name]["rgb"]),

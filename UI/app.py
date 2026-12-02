@@ -1254,10 +1254,14 @@ class MainWindow(QMainWindow):
                 f"STOP ROI: {stop.get('roi', '미확인')}",
                 f"GUIDE ROI: {guide.get('roi', '미확인')}",
                 f"PATH ROI: {paths.get('roi', '미확인')}",
-                f"ROI 위치 공통 기준: {marker_label} (세 영역 독립 계산)",
-                f"STOP 위쪽 범위: 도면 높이 "
-                f"{stop.get('roi_rules',{}).get('above_position_fraction','미확인')} "
-                "(GUIDE 상방 높이의 약 70%에 해당)",
+                "ROI 위치 공통 기준: 전체 도면 영역 (STOP/GUIDE/PATH 동일)"
+                if all(f.get("roi_rules", {}).get("positioning") == "full_canvas"
+                       for f in (stop, guide, paths))
+                else f"ROI 위치 공통 기준: {marker_label} (세 영역 독립 계산)",
+                "STOP 범위: 전체 도면 영역"
+                if stop.get("roi_rules", {}).get("positioning") == "full_canvas"
+                else (f"STOP 위쪽 범위: 도면 높이 "
+                      f"{stop.get('roi_rules',{}).get('above_position_fraction','미확인')}"),
                 f"중앙선·흰선 내부 탐색: {result.get('candidate_search_bounds','미확인')} "
                 "(별도 ROI 테두리 없음)",
                 f"시안색 선 후보: {candidate_label} (실제 정지선 개수 아님)",

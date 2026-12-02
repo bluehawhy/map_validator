@@ -170,6 +170,7 @@
     "min_connected_pixels": 18,
     "min_group_span_px": 18,
     "guidance_roi": {
+      "scope": "full_canvas",
       "half_width_fraction": 0.18,
       "above_position_fraction": 0.65,
       "below_position_fraction": 0.04,
@@ -180,6 +181,7 @@
       "note": "GUIDE 상하단은 현재 위치 Y±도면높이 비율로 독립 산출. 정지선 후보/STOP/PATH 좌표를 참조하지 않음."
     },
     "approach_roi": {
+      "scope": "full_canvas",
       "half_width_fraction": 0.3,
       "above_position_fraction": 0.45,
       "below_position_fraction": 0,
@@ -191,6 +193,7 @@
     },
     "notes": "동일 파랑 RGB(0,128,255)는 U/E/Q로 굵기 분류. 진파랑 RGB(0,0,255)은 제외. 주황 RGB(255,128,0)은 과거 문서 기반 초기 I 기준. 모든 색상 오차는 0 유지.",
     "stop_roi": {
+      "scope": "full_canvas",
       "half_width_fraction": 0.18,
       "above_position_fraction": 0.455,
       "below_position_fraction": 0.1,

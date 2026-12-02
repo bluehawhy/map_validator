@@ -58,15 +58,19 @@ def local_stop_line_candidates(
         return _skip("차량 현재 위치가 도면 밖입니다.")
     palette = blue_palette()
     rule = palette["stop_roi"]
-    half = max(int(rule["min_half_width_px"]),
-               round((right-left)*float(rule["half_width_fraction"])))
-    above = max(int(rule["min_above_px"]),
-                round((bottom-top)*float(rule["above_position_fraction"])))
-    below = max(int(rule["min_below_px"]),
-                round((bottom-top)*float(rule["below_position_fraction"])))
-    x0,x1 = max(left,round(cx)-half),min(right,round(cx)+half)
-    y0 = max(top,round(cy)-above)
-    y1 = min(bottom,round(cy)+below)
+    full_canvas = rule.get("scope") == "full_canvas"
+    if full_canvas:
+        x0,y0,x1,y1 = left,top,right,bottom
+    else:
+        half = max(int(rule["min_half_width_px"]),
+                   round((right-left)*float(rule["half_width_fraction"])))
+        above = max(int(rule["min_above_px"]),
+                    round((bottom-top)*float(rule["above_position_fraction"])))
+        below = max(int(rule["min_below_px"]),
+                    round((bottom-top)*float(rule["below_position_fraction"])))
+        x0,x1 = max(left,round(cx)-half),min(right,round(cx)+half)
+        y0 = max(top,round(cy)-above)
+        y1 = min(bottom,round(cy)+below)
     if x1<=x0 or y1<=y0:
         return _skip("STOP ROI가 유효하지 않습니다.")
     roi = image[y0:y1,x0:x1]
@@ -214,15 +218,18 @@ def local_stop_line_candidates(
         "confidence": None,
         "method": "red_marker_local_cyan_lines_v7_fixed_pixel_length",
         "detection_diagnostics": diagnostics,
-        "reason": ("빨간 기준점 주변의 시안색 선 후보입니다. 정지선/도로 경계의 구별은 수동 검증이 필요합니다."
-                   if lines else "빨간 기준점 주변에서 시안색 선 후보를 찾지 못했습니다. 정지선 없음으로 확정하지 않습니다."),
+        "reason": (
+            ("전체 도면" if full_canvas else "빨간 기준점 주변") +
+            ("의 시안색 선 후보입니다. 정지선/도로 경계의 구별은 수동 검증이 필요합니다."
+             if lines else "에서 시안색 선 후보를 찾지 못했습니다. 정지선 없음으로 확정하지 않습니다.")
+        ),
         "roi": [x0,y0,x1,y1],
         "palette_source":"color_ranges.json.blue_markings.colors.stop_line",
         "color_rgb":[0,255,255],
         "roi_rules":{
             **dict(rule),
-            "positioning":"current_position_independent_offsets",
-            "anchor":"red_marker.point",
+            "positioning":"full_canvas" if full_canvas else "current_position_independent_offsets",
+            "anchor":"canvas_bounds" if full_canvas else "red_marker.point",
             "above_fraction":rule["above_position_fraction"],
             "equivalent_to_guide_upward_height_fraction":rule["guide_height_fraction_equivalent"],
             "position_point_px":[round(cx,1),round(cy,1)],
