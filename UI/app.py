@@ -297,7 +297,7 @@ class MainWindow(QMainWindow):
         output_browse.clicked.connect(self._select_output)
         self.output_input.editingFinished.connect(self._save_settings)
         self.output_input.editingFinished.connect(self._refresh_stage_states)
-        self.output_input.editingFinished.connect(self._refresh_individual_items)
+        self.output_input.editingFinished.connect(self._refresh_capture_items)
         output_row.addWidget(self._label("저장 경로"))
         output_row.addWidget(self.output_input, 1)
         output_row.addWidget(output_browse)
@@ -400,7 +400,17 @@ class MainWindow(QMainWindow):
         self.individual_controls.refresh_button.clicked.connect(
             self._refresh_individual_items
         )
-        self.capture_tabs.addTab(self.individual_controls, "개별 촬영")
+        self.capture_tabs.addTab(self.individual_controls, "입력툴 촬영")
+        self.roadview_controls = IndividualReviewControls(source="roadview")
+        self.roadview_controls.capture_button.clicked.connect(
+            lambda: self._start("capture_roadview_individual")
+        )
+        self.roadview_controls.analyze_button.clicked.connect(
+            lambda: self._start("analyze_roadview_individual")
+        )
+        self.roadview_controls.selection_changed.connect(self._on_roadview_selection_changed)
+        self.roadview_controls.refresh_button.clicked.connect(self._refresh_roadview_items)
+        self.capture_tabs.addTab(self.roadview_controls, "실도로 촬영")
 
         self._panels = {}
         result_panel = QFrame()
@@ -484,7 +494,7 @@ class MainWindow(QMainWindow):
         layout.addLayout(footer)
         self.case_input.textChanged.connect(self._refresh_stage_states)
         self._refresh_stage_states()
-        self._refresh_individual_items()
+        self._refresh_capture_items()
         self._log("준비 완료. 진입 전→좌→직→우 네 방향을 각각 수동 촬영하세요.")
 
     @staticmethod
@@ -709,7 +719,7 @@ class MainWindow(QMainWindow):
             # Folder-picker changes do not fire editingFinished on QLineEdit.
             self._save_settings()
             self._refresh_stage_states()
-            self._refresh_individual_items()
+            self._refresh_capture_items()
 
     def _start_review_monitor(self) -> None:
         from .review_monitor import ReviewSelectionMonitor
@@ -866,12 +876,78 @@ class MainWindow(QMainWindow):
         root = configured if configured.is_absolute() else ROOT / configured
         self.individual_controls.reload(root, preferred=preferred)
 
+    def _refresh_capture_items(self) -> None:
+        active = self.capture_tabs.currentIndex()
+        self._refresh_individual_items()
+        self._refresh_roadview_items()
+        self.capture_tabs.setCurrentIndex(active)
+
+    def _refresh_roadview_items(self, _text="", preferred=None) -> None:
+        configured = Path(self.output_input.text().strip() or "results").expanduser()
+        root = configured if configured.is_absolute() else ROOT / configured
+        self.roadview_controls.reload(root, preferred=preferred)
+
+    def _on_roadview_selection_changed(self, selection) -> None:
+        from map_validator.individual_capture_index import list_individual_capture_files
+        controls = self.roadview_controls
+        controls.set_overlay(None)
+        controls.details.clear()
+        if selection is None:
+            controls.status_label.setText("저장 경로에 도로뷰 촬영본이 없습니다.")
+            return
+        folder, revision = selection
+        controls.status_label.setText(f"선택: {folder.name} · r{revision:03d} · 도로 선형 분석 가능")
+        try:
+            raw = list_individual_capture_files(folder, source="roadview").get(revision)
+            controls.set_overlay(raw)
+            report = folder / f"roadview_analysis_r{revision:03d}.json"
+            if report.is_file() and not report.is_symlink():
+                saved = json.loads(report.read_text(encoding="utf-8"))
+                if (saved.get("case_id") == folder.name and saved.get("revision") == revision
+                        and saved.get("kind") == "roadview_individual_analysis"):
+                    self._show_roadview_analysis(folder, saved)
+        except (ValueError, OSError, KeyError, TypeError) as exc:
+            self._log(f"저장된 도로 선형 분석 결과 불러오기 실패: {exc}", logging.WARNING)
+
+    def _show_roadview_analysis(self, folder: Path, result: dict) -> None:
+        from map_validator.individual_capture_index import list_individual_capture_files
+        controls = self.roadview_controls
+        raw = list_individual_capture_files(folder, source="roadview").get(int(result["revision"]))
+        controls.set_overlay(raw, analysis=result)
+        observed = result.get("roadview_observed", {})
+        labels = {
+            "road_exists": "전방 도로 존재", "stop_line": "정지선",
+            "center_line": "중앙선", "white_marking_candidates": "흰선",
+            "lane_count": "차로 수", "lane_arrows": "노면 화살표",
+            "guidance_line": "일반 유도선", "colored_guidance": "컬러유도선",
+            "routes": "주행 경로선",
+        }
+        meta = result.get("semantic_evidence", {})
+        lines = [
+            f"도로 선형 분석 · r{result['revision']:03d}",
+            f"도로 영역: {meta.get('road_ratio', 0):.1%} / 건물 영역: {meta.get('building_ratio', 0):.1%}",
+            "※ 단일 촬영본의 관측 후보이며 최종 검수 필요.",
+            "",
+        ]
+        for key, label in labels.items():
+            finding = observed.get(key, {})
+            value = finding.get("value")
+            description = ("있음 후보" if value is True else "없음 의심" if value is False
+                           else self._format_feature(value))
+            lines.extend([f"{label}: {description}", f"  {finding.get('reason', '미분석')}"])
+        lines.extend(["", f"원본: {result.get('roadview_image', '')}",
+                      f"보고서: roadview_analysis_r{result['revision']:03d}.json",
+                      "근거: 원본 + 선택형 후보 오버레이"])
+        controls.details.setPlainText("\n".join(lines))
+        controls.details.verticalScrollBar().setValue(0)
+        controls.status_label.setText(f"도로 선형 분석 r{result['revision']:03d} 완료 · 최종 검수 필요")
+
     def _on_individual_selection_changed(self, selection) -> None:
         self._individual_overlay_path = None
         self.individual_controls.set_overlay(None)
         self.individual_details.clear()
         if selection is None:
-            self.individual_status.setText("저장 경로에 개별 촬영본이 없습니다.")
+            self.individual_status.setText("저장 경로에 입력툴 촬영본이 없습니다.")
             return
         folder, revision = selection
         self.individual_status.setText(
@@ -895,24 +971,28 @@ class MainWindow(QMainWindow):
         try:
             from map_validator.stage_types import STAGES
 
-            valid = {"analyze_staged", "capture_individual", "analyze_individual"} | {"capture_" + stage for stage in STAGES}
+            independent = {"capture_individual", "analyze_individual",
+                           "capture_roadview_individual", "analyze_roadview_individual"}
+            valid = {"analyze_staged", *independent} | {"capture_" + stage for stage in STAGES}
             if action not in valid:
                 raise ValueError(f"지원하지 않는 작업입니다: {action}")
             cfg = self._current_settings()
             case_id = self.case_input.text().strip()
-            selected = self.individual_controls.current_selection() if action == "analyze_individual" else None
-            if action == "analyze_individual" and selected is None:
+            selected = (self.individual_controls.current_selection() if action == "analyze_individual"
+                        else self.roadview_controls.current_selection() if action == "analyze_roadview_individual"
+                        else None)
+            if action in ("analyze_individual", "analyze_roadview_individual") and selected is None:
                 raise ValueError("먼저 저장 경로의 촬영 항목을 선택하세요.")
-            if action not in ("capture_individual", "analyze_individual") and not case_id and not cfg["windows"].get(
+            if action not in independent and not case_id and not cfg["windows"].get(
                 "intersection_review_title", ""
             ).strip():
                 raise ValueError(
                     "검수 ID가 없습니다. 교차로 선형 검수에서 Polygon/Link를 선택하세요."
                 )
-            if action not in ("analyze_staged", "analyze_individual"):
+            if action.startswith("capture_"):
                 if action != "capture_individual" and not cfg["windows"]["roadview_title"].strip():
                     raise ValueError("로드뷰 창 제목을 입력하세요.")
-                if not cfg["windows"]["work_title"].strip():
+                if action != "capture_roadview_individual" and not cfg["windows"]["work_title"].strip():
                     raise ValueError("업무 창 제목을 입력하세요.")
             self.cfg = cfg
             from .worker import ControlWorker
@@ -947,6 +1027,9 @@ class MainWindow(QMainWindow):
             self.individual_capture_btn, self.individual_analyze_btn,
             self.individual_overlay_btn, self.individual_controls.combo,
             self.individual_controls.refresh_button, self.save_btn,
+            self.roadview_controls.capture_button, self.roadview_controls.analyze_button,
+            self.roadview_controls.overlay_button, self.roadview_controls.combo,
+            self.roadview_controls.refresh_button,
             self.settings_btn,
             self.case_input, self.work_input, self.view_input,
             self.work_select_btn, self.view_select_btn, self.review_select_btn,
@@ -960,6 +1043,13 @@ class MainWindow(QMainWindow):
         )
         self.individual_analyze_btn.setEnabled(
             not busy and self.individual_controls.current_selection() is not None
+        )
+        self.roadview_controls.analyze_button.setEnabled(
+            not busy and self.roadview_controls.current_selection() is not None
+        )
+        road_evidence = self.roadview_controls._overlay_path
+        self.roadview_controls.overlay_button.setEnabled(
+            not busy and road_evidence is not None and road_evidence.is_file()
         )
         self.stop_btn.setEnabled(busy)
         if self.review_monitor is not None:
@@ -1004,6 +1094,19 @@ class MainWindow(QMainWindow):
             self.geometry_result.setText("사진 변경됨 · 촬영본 분석을 다시 실행하세요")
             self.analysis_details.clear()
             self._refresh_stage_states()
+        elif kind == "roadview_individual_capture":
+            self.capture_tabs.setCurrentWidget(self.roadview_controls)
+            self._refresh_roadview_items(preferred=(Path(result["folder"]), int(result["revision"])))
+            self.roadview_controls.status_label.setText(
+                f"도로뷰 촬영 r{result['revision']:03d} 저장됨 · 사진 선택 후 도로 선형 분석"
+            )
+            self.status_label.setText("도로뷰 원본 촬영 완료 · 분석 전")
+            self._log(f"도로뷰 원본 저장: {result['roadview_image']}")
+        elif kind == "roadview_individual_analysis":
+            self.capture_tabs.setCurrentWidget(self.roadview_controls)
+            self._show_roadview_analysis(Path(result["folder"]), result)
+            self.status_label.setText("도로 선형 분석 완료 · 최종 검수 필요")
+            self._log(f"도로 선형 분석 r{result['revision']:03d} 완료")
         elif kind == "individual_capture":
             self.capture_tabs.setCurrentIndex(1)
             self._refresh_individual_items(
@@ -1013,7 +1116,7 @@ class MainWindow(QMainWindow):
             self.individual_overlay_btn.setEnabled(False)
             self.individual_details.clear()
             self.individual_status.setText(
-                f"개별 촬영 r{result['revision']:03d} 저장됨 · 사진 선택 후 입력 선형 분석"
+                f"입력툴 촬영 r{result['revision']:03d} 저장됨 · 사진 선택 후 입력 선형 분석"
             )
             self._log(f"개별 원본 촬영 저장: {result['input_tool_image']}")
         elif kind == "individual_analysis":
@@ -1390,9 +1493,9 @@ class MainWindow(QMainWindow):
             self.individual_details.setPlainText("\n".join(details))
             self.individual_details.verticalScrollBar().setValue(0)
             self.status_label.setText(
-                "개별 촬영 저장 · 검수 ID 미확인 (최종 검수 필요)"
+                "입력툴 촬영 저장 · 검수 ID 미확인 (최종 검수 필요)"
                 if result.get("unassigned")
-                else "개별 촬영 분석 완료 · 최종 검수 필요"
+                else "입력 선형 분석 완료 · 최종 검수 필요"
             )
             if result.get("unassigned"):
                 self._log(

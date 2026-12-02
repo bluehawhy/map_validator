@@ -45,16 +45,24 @@ class ZoomEvidenceView(QGraphicsView):
 class IndividualReviewControls(QWidget):
     selection_changed = pyqtSignal(object)
 
-    def __init__(self, parent=None) -> None:
+    def __init__(self, parent=None, *, source: str = "input_tool") -> None:
         super().__init__(parent)
+        if source not in ("input_tool", "roadview"):
+            raise ValueError("지원하지 않는 촬영 유형")
+        self.source = source
+        roadview = source == "roadview"
+        self.temporary_dir = "_unassigned_roadview" if roadview else "_unassigned_individual"
         layout = QVBoxLayout(self)
         layout.setContentsMargins(9, 8, 9, 8)
         layout.setSpacing(7)
 
-        layout.addWidget(QLabel("개별촬영"))
-        self.capture_button = QPushButton("개별 촬영")
+        layout.addWidget(QLabel("실도로 촬영" if roadview else "입력툴 촬영"))
+        self.capture_button = QPushButton("도로뷰 촬영" if roadview else "입력툴 촬영")
         self.capture_button.setObjectName("primary")
-        self.capture_button.setToolTip("현재 HD_3D Tool 화면을 WGC로 촬영해 원본만 보존합니다.")
+        self.capture_button.setToolTip(
+            "현재 NLadybugSv 화면을 WGC로 촬영해 원본만 보존합니다." if roadview else
+            "현재 HD_3D Tool 화면을 WGC로 촬영해 원본만 보존합니다."
+        )
         layout.addWidget(self.capture_button)
 
         self.list_toggle = QPushButton("▾  항목 목록")
@@ -69,7 +77,7 @@ class IndividualReviewControls(QWidget):
         self.combo = QComboBox()
         self.combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.combo.setMinimumWidth(0)
-        self.combo.setToolTip("설정된 저장 경로의 개별 촬영 폴더와 사진 버전")
+        self.combo.setToolTip("설정된 저장 경로의 해당 촬영 유형 폴더와 사진 버전")
         selection_row.addWidget(self.combo, 1)
         self.refresh_button = QPushButton("새로고침")
         selection_row.addWidget(self.refresh_button)
@@ -79,7 +87,7 @@ class IndividualReviewControls(QWidget):
         )
         self.combo.currentIndexChanged.connect(self._selection_updated)
 
-        self.analyze_button = QPushButton("입력 선형 분석")
+        self.analyze_button = QPushButton("도로 선형 분석" if roadview else "입력 선형 분석")
         self.analyze_button.setObjectName("primary")
         self.analyze_button.setEnabled(False)
         layout.addWidget(self.analyze_button)
@@ -94,7 +102,10 @@ class IndividualReviewControls(QWidget):
         layout.addWidget(self.text_toggle)
         self.details = QTextEdit()
         self.details.setReadOnly(True)
-        self.details.setPlaceholderText("정지선 G, 중앙선 C, 노면화살표 A, 흰색 그룹 WG가 표시됩니다.")
+        self.details.setPlaceholderText(
+            "도로 영역, 정지선, 노면표시 후보 및 판단 보류 항목이 표시됩니다." if roadview else
+            "정지선 G, 중앙선 C, 노면화살표 A, 흰색 그룹 WG가 표시됩니다."
+        )
         layout.addWidget(self.details, 1)
         self.text_toggle.toggled.connect(
             lambda expanded: self._toggle(self.text_toggle, self.details, "후보 분석 텍스트", expanded)
@@ -127,8 +138,8 @@ class IndividualReviewControls(QWidget):
         if output_root.is_dir():
             locations = [p for p in output_root.iterdir()
                          if p.is_dir() and not p.is_symlink()
-                         and p.name != "_unassigned_individual"]
-            temporary = output_root / "_unassigned_individual"
+                         and p.name not in ("_unassigned_individual", "_unassigned_roadview")]
+            temporary = output_root / self.temporary_dir
             if temporary.is_dir() and not temporary.is_symlink():
                 locations.extend(p for p in temporary.iterdir()
                                  if p.is_dir() and not p.is_symlink())
@@ -136,7 +147,7 @@ class IndividualReviewControls(QWidget):
                 # Raw PNGs are authoritative: the manifest may have been
                 # deleted or partially cleared by the inspector.
                 try:
-                    for revision in list_individual_capture_files(folder):
+                    for revision in list_individual_capture_files(folder, source=self.source):
                         candidates.append((folder, revision))
                 except OSError:
                     continue
@@ -151,7 +162,7 @@ class IndividualReviewControls(QWidget):
         if candidates:
             self.combo.setCurrentIndex(chosen if chosen >= 0 else 0)
         else:
-            self.combo.setPlaceholderText("저장된 개별 촬영 없음")
+            self.combo.setPlaceholderText("저장된 도로뷰 촬영 없음" if self.source == "roadview" else "저장된 입력툴 촬영 없음")
         self.combo.blockSignals(False)
         self._selection_updated()
 

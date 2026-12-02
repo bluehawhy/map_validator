@@ -137,7 +137,8 @@ class ControlWorker(QThread):
         output_root = self._path(
             self.config.get("output", {}).get("directory", "results")
         )
-        if self.action == "capture_individual":
+        if self.action in ("capture_individual", "capture_roadview_individual"):
+            is_roadview = self.action == "capture_roadview_individual"
             # Read-only selection verification prevents a delayed UI ID from
             # placing a new capture under a previous Polygon/Link.
             verified_id = self._capture_case_id(allow_unassigned=True)
@@ -148,7 +149,8 @@ class ControlWorker(QThread):
                         "%Y%m%d_%H%M%S_%f"
                     ) + "_" + uuid4().hex[:6]
                 )
-                folder = output_root / "_unassigned_individual" / case_id
+                folder = output_root / ("_unassigned_roadview" if is_roadview
+                                        else "_unassigned_individual") / case_id
                 APP_LOG.warning(
                     "개별 촬영: 최신 검수 ID 확인 실패 · 임시 폴더에 안전 저장: %s",
                     folder.name,
@@ -157,37 +159,55 @@ class ControlWorker(QThread):
                 case_id = verified_id
                 folder = output_root / case_id
             self._check_stop()
-            self._progress("개별 촬영: input_tool 현재 화면 WGC 원본 저장")
-            work = find_window(self.config["windows"]["work_title"])
-            image = capture_window(work)
-            self._check_stop()
-            from map_validator.individual_capture import capture_individual
-
-            result = capture_individual(folder, case_id, image, unassigned=unassigned)
-            self._progress(f"개별 원본 촬영 완료 (버전 {result['revision']}) · 분석 전")
+            if is_roadview:
+                self._progress("도로뷰 촬영: 현재 화면 WGC 원본 저장")
+                view = find_window(self.config["windows"]["roadview_title"])
+                image = capture_window(view, self.config.get("capture", {}).get("region"))
+                self._check_stop()
+                from map_validator.individual_roadview import capture_roadview
+                result = capture_roadview(folder, case_id, image, unassigned=unassigned)
+            else:
+                self._progress("입력툴 촬영: 현재 화면 WGC 원본 저장")
+                work = find_window(self.config["windows"]["work_title"])
+                image = capture_window(work)
+                self._check_stop()
+                from map_validator.individual_capture import capture_individual
+                result = capture_individual(folder, case_id, image, unassigned=unassigned)
+            self._progress(f"{'도로뷰' if is_roadview else '입력툴'} 원본 촬영 완료 (버전 {result['revision']}) · 분석 전")
             self.result_ready.emit(result)
             return
 
-        if self.action == "analyze_individual":
+        if self.action in ("analyze_individual", "analyze_roadview_individual"):
+            is_roadview = self.action == "analyze_roadview_individual"
             root = output_root.resolve()
             selected_folder = self.individual_folder
             revision = self.individual_revision
             if selected_folder is None or revision is None:
                 raise ValueError("분석할 저장 폴더와 촬영 버전을 선택하세요.")
             folder = selected_folder.resolve()
-            if folder.parent != root and folder.parent != root / "_unassigned_individual":
+            temporary = "_unassigned_roadview" if is_roadview else "_unassigned_individual"
+            if folder.parent != root and folder.parent != root / temporary:
                 raise ValueError("분석 대상 폴더가 설정된 저장 경로 밖에 있습니다.")
             if selected_folder.is_symlink():
                 raise ValueError("심볼릭 링크 촬영 폴더는 분석할 수 없습니다.")
             self._check_stop()
-            from map_validator.individual_capture import analyze_individual
-
-            result = analyze_individual(
-                folder, validate_case_id(folder.name), revision,
-                center_line_grouping=self.config.get("analysis", {}).get(
-                    "center_line_grouping"
-                ),
-            )
+            if is_roadview:
+                from map_validator.individual_roadview import analyze_roadview
+                settings = self.config.get("analysis", {})
+                result = analyze_roadview(
+                    folder, validate_case_id(folder.name), revision,
+                    model_name=settings.get("model_name", "nvidia/segformer-b0-finetuned-ade-512-512"),
+                    stop_line_threshold=float(settings.get("stop_line_roadview_threshold", .68)),
+                    progress=self._progress, check_stop=self._check_stop,
+                )
+            else:
+                from map_validator.individual_capture import analyze_individual
+                result = analyze_individual(
+                    folder, validate_case_id(folder.name), revision,
+                    center_line_grouping=self.config.get("analysis", {}).get(
+                        "center_line_grouping"
+                    ),
+                )
             self._progress(f"기존 촬영본 r{revision:03d} 분석 결과 갱신 완료")
             self.result_ready.emit(result)
             return
