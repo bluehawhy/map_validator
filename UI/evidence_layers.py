@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from PyQt6.QtCore import QPointF, Qt
-from PyQt6.QtGui import QBrush, QColor, QPainterPath, QPainterPathStroker, QPen, QPolygonF
+from PyQt6.QtGui import QBrush, QColor, QPainterPath, QPen, QPolygonF
 from PyQt6.QtWidgets import (
     QAbstractItemView, QCheckBox, QHBoxLayout, QLabel, QPushButton, QSlider,
     QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
@@ -110,25 +110,11 @@ class EvidenceLayers(QWidget):
         pen.setWidthF(1.2 if candidate.get("debug") else 2.0)
         children = []
         anchor = candidate.get("point")
-        route_parts = candidate.get("route_parts")
-        if route_parts is not None:
-            color = QColor("#ffd700")
-            pen.setColor(color)
-            # Combine consecutive centreline pieces of the same width/type
-            # so internal graph vertices do not create artificial end caps.
-            merged = []
-            for part in route_parts:
-                if (merged and part["points"] and merged[-1]["points"]
-                        and part.get("kind") == merged[-1].get("kind")
-                        and part.get("candidate_id") == merged[-1].get("candidate_id")
-                        and merged[-1]["points"][-1] == part["points"][0]):
-                    merged[-1]["points"].extend(part["points"][1:])
-                else:
-                    merged.append({**part,"points":list(part["points"])})
-            route_parts = merged
-        path_specs = (route_parts if route_parts is not None else
-                      [{"points": path} for path in candidate.get("paths", [])])
-        for spec in path_specs:
+        is_route = candidate.get("type") == "route"
+        if is_route:
+            pen.setWidthF(1.3)
+            pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        for spec in [{"points": path} for path in candidate.get("paths", [])]:
             path = spec["points"]
             if len(path) < 2:
                 continue
@@ -137,17 +123,8 @@ class EvidenceLayers(QWidget):
             for point in points[1:]:
                 shape.lineTo(point)
             path_pen = QPen(pen)
-            if route_parts is not None:
-                path_pen.setColor(QColor("#ffd700"))
-                path_pen.setWidthF(1.8)
-                if spec.get("kind") == "inferred_gap":
-                    path_pen.setStyle(Qt.PenStyle.DashLine)
-                # Only the outline is painted. The original RGB route remains visible.
-                stroker = QPainterPathStroker()
-                stroker.setWidth(max(3.0,float(spec.get("width_px") or 8.0)+2.0))
-                stroker.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-                stroker.setCapStyle(Qt.PenCapStyle.FlatCap)
-                shape = stroker.createStroke(shape)
+            if is_route:
+                path_pen.setStyle(Qt.PenStyle.DashLine)
             children.append(self.scene.addPath(shape, path_pen))
             if anchor is None:
                 anchor = path[0]
@@ -160,19 +137,19 @@ class EvidenceLayers(QWidget):
             elif len(points) == 2:
                 children.append(self.scene.addLine(
                     points[0].x(), points[0].y(), points[1].x(), points[1].y(), pen))
-            else:
+            elif not is_route:
                 children.append(self.scene.addEllipse(
                     points[0].x() - 2, points[0].y() - 2, 4, 4, pen, QBrush(color)))
             if anchor is None:
                 anchor = polygon[0]
         point = candidate.get("point")
-        if point is not None and candidate.get("type") != "roi":
+        if point is not None and candidate.get("type") not in ("roi","route"):
             x, y = map(float, point)
             radius = 6 if candidate.get("type") == "point" else 3
             children.append(self.scene.addEllipse(
                 x - radius, y - radius, radius * 2, radius * 2, pen))
         geometry = self.scene.createItemGroup(children)
-        geometry.setZValue(15 if route_parts is not None else 10)
+        geometry.setZValue(15 if is_route else 10)
         label = self.scene.addSimpleText(candidate["label"])
         label.setBrush(QBrush(color))
         font = label.font()

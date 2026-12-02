@@ -115,13 +115,22 @@ def build_overlay_candidates(record: dict) -> list[dict]:
                 for route in candidates:
                     label = route["route_id"]
                     parts = route.get("parts", [])
-                    add(category, label, "#ffd700", paths=[p["points"] for p in parts],
+                    # New analyses store branch-specific source-mask contours.
+                    # For older records, use candidate contours, not skeleton strokes.
+                    outlines = route.get("outline_polygons")
+                    if outlines is None:
+                        ids = {route["approach_id"], *route.get("intersection_ids",[]), *route.get("exit_ids",[])}
+                        outlines = [contour for check in ("approach_paths","intersection_paths","exit_paths")
+                                    for group in checks.get(check,{}).get("groups",[])
+                                    if group.get("candidate_id") in ids
+                                    for contour in group.get("contours",[])]
+                    gaps = [p["points"] for p in parts if p.get("kind") == "inferred_gap"]
+                    add(category, label, "#ffd700", paths=gaps, polygons=outlines,
                         point=route.get("start_point"), source={
-                            k:v for k,v in route.items() if k != "parts"
+                            k:v for k,v in route.items() if k not in ("parts","outline_polygons")
                         }, kind="route")
                     if not parts and route.get("start_point") is None:
                         continue
-                    items[-1]["route_parts"] = parts
                     items[-1]["parent_label"] = route["approach_id"]
 
     for candidate in (checks.get("road_arrows") or {}).get("candidates", []):

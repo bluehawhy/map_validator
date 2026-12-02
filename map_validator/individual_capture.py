@@ -353,7 +353,7 @@ def capture_and_analyze(
         white_markings.get("classification_status"),
     )
     route_analysis = analyze_routes(input_tool_image, approach_paths, intersection_paths,
-                                    exit_paths, point, revision)
+                                    exit_paths, point, revision, canvas_bounds=bounds)
     now = datetime.now(timezone.utc).isoformat()
     record = {
         "schema_version": 1, "case_id": case_id, "revision": revision,

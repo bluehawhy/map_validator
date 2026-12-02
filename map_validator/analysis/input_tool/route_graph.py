@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import math
+import heapq
 from collections import defaultdict
 
 import cv2
@@ -98,7 +99,7 @@ def _candidate_mask(image, role, group):
     ax,ay,bx,by = max(0,x0-3),max(0,y0-3),min(w,x1+3),min(h,y1+3)
     raw = blue_color_mask(image[ay:by,ax:bx],MASK_NAMES[role])
     kernel = int(blue_palette()["closing_kernel_px"])
-    closed = cv2.morphologyEx(raw,cv2.MORPH_CLOSE,np.ones((kernel,kernel),np.uint8))
+    closed = cv2.morphologyEx(raw,cv2.MORPH_CLOSE,cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(kernel,kernel)))
     mask = closed[y0-ay:y1-ay,x0-ax:x1-ax]
     support = np.zeros((y1-y0,x1-x0),np.uint8)
     contours = [(np.asarray(c,dtype=np.int32).reshape(-1,2)-[x0,y0]).astype(np.int32)
@@ -109,11 +110,111 @@ def _candidate_mask(image, role, group):
     return cv2.bitwise_and(mask,support),(x0,y0)
 
 
+def _visible_components(image, role, bounds):
+    x0,y0,x1,y1 = bounds
+    mask = blue_color_mask(image[y0:y1,x0:x1],MASK_NAMES[role])
+    k = int(blue_palette()["closing_kernel_px"])
+    mask = cv2.morphologyEx(mask,cv2.MORPH_CLOSE,
+                            cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(k,k)))
+    _,labels,stats,_ = cv2.connectedComponentsWithStats(mask,connectivity=8)
+    return labels,stats,(x0,y0)
+
+
+def _seed_label(rebuilt, visible):
+    mask,(x,y) = rebuilt
+    labels,_,(ox,oy) = visible
+    h,w = mask.shape
+    region = labels[y-oy:y-oy+h,x-ox:x-ox+w]
+    if region.shape != mask.shape:
+        return None
+    vals = region[mask != 0]
+    vals = vals[vals > 0]
+    if not len(vals):
+        return None
+    counts = np.bincount(vals)
+    label = int(np.argmax(counts))
+    return label if counts[label] >= .8*np.count_nonzero(mask) else None
+
+
+def _extend_seed(rebuilt, visible, label):
+    labels,stats,(ox,oy) = visible
+    x,y,w,h,_ = map(int,stats[label])
+    return np.uint8(labels[y:y+h,x:x+w] == label)*255,(x+ox,y+oy)
+
+
+def _lane_spine(pixel_nodes, chains):
+    """Suppress skeleton cap spurs by retaining the longest endpoint-to-endpoint
+    shortest path of each connected lane skeleton. I graphs are never pruned."""
+    adj = defaultdict(list)
+    for a,b,points in chains:
+        if a == b:
+            continue
+        length = sum(_distance(p,q) for p,q in zip(points,points[1:]))
+        adj[a].append((b,length,points))
+        adj[b].append((a,length,points[::-1]))
+    ends = sorted(p for p in pixel_nodes if len(adj[p]) == 1)
+    best = {}
+    # Find the geodesic diameter in each connected component; preserve separate
+    # components rather than pretending an occlusion has been connected.
+    seen = set()
+    for root in sorted(pixel_nodes):
+        if root in seen:
+            continue
+        component = {root}
+        todo = [root]
+        while todo:
+            p = todo.pop()
+            for q,_,_ in adj[p]:
+                if q not in component:
+                    component.add(q)
+                    todo.append(q)
+        seen.update(component)
+        terminals = [p for p in ends if p in component]
+        if len(terminals) < 2:
+            continue
+        longest = None
+        for start in terminals:
+            dist,prev = {start:0.},{}
+            queue = [(0.,start)]
+            while queue:
+                d,p = heapq.heappop(queue)
+                if d != dist[p]:
+                    continue
+                for q,length,points in adj[p]:
+                    nd = d+length
+                    if nd < dist.get(q,float("inf")):
+                        dist[q] = nd
+                        prev[q] = (p,points)
+                        heapq.heappush(queue,(nd,q))
+            for end in terminals:
+                if end != start and end in dist and (longest is None or dist[end] > longest[0]):
+                    line = []
+                    p = end
+                    pieces = []
+                    while p != start:
+                        p,points = prev[p]
+                        pieces.append(points)
+                    for points in reversed(pieces):
+                        line.extend(points if not line else points[1:])
+                    longest = (dist[end],start,end,line)
+        if longest is not None:
+            _,a,b,line = longest
+            best[a] = (b,line)
+    if not best:
+        return pixel_nodes,chains
+    out_nodes,out_chains = {},[]
+    for a,(b,line) in best.items():
+        out_nodes[a] = {**pixel_nodes[a],"degree":1}
+        out_nodes[b] = {**pixel_nodes[b],"degree":1}
+        out_chains.append((a,b,line))
+    return out_nodes,out_chains
+
+
 def _outward(path, at_start):
     seq = path if at_start else path[::-1]
     if len(seq) < 2:
         return None
-    v = np.asarray(seq[0],dtype=float)-np.asarray(seq[min(8,len(seq)-1)],dtype=float)
+    v = np.asarray(seq[0],dtype=float)-np.asarray(seq[min(15,len(seq)-1)],dtype=float)
     norm = float(np.linalg.norm(v))
     return v/norm if norm else None
 
@@ -122,7 +223,7 @@ def _distance(a,b):
     return math.hypot(a[0]-b[0],a[1]-b[1])
 
 
-def analyze_routes(image, approach, intersection, exit_paths, point, revision):
+def analyze_routes(image, approach, intersection, exit_paths, point, revision, *, canvas_bounds=None):
     """Enumerate simple paths in phase order; never choose only the nearest exit."""
     rules = dict(blue_palette()["route_linking"])
     max_gap = float(rules["max_gap_px"])
@@ -136,6 +237,10 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision):
     rejected = defaultdict(int)
     rejected_samples = defaultdict(list)
     widths = {}
+    masks = {}
+    outline_cache = {}
+    endpoint_lengths = {}
+    extension_details = []
     interior_gap = float(rules.get("interior_gap_px", 14))
 
     def add_edge(a,b,geometry,role,source,kind="observed_centerline",directed=False):
@@ -147,16 +252,45 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision):
             adj[b].append((eid,a,True))
         return eid
 
+    h,w = image.shape[:2]
+    bounds = tuple(map(int,canvas_bounds or (0,0,w,h)))
     for role,finding in zip(ROLES,(approach,intersection,exit_paths)):
-        for group in finding.get("groups",[]):
+        groups = finding.get("groups",[])
+        rebuilt_groups = {g["candidate_id"]:_candidate_mask(image,role,g) for g in groups}
+        visible = (_visible_components(image,role,bounds)
+                   if role in ("P","E") and groups and canvas_bounds else None)
+        seeds = {cid:_seed_label(item,visible) for cid,item in rebuilt_groups.items()
+                 if item is not None and visible is not None}
+        seed_counts = defaultdict(int)
+        for label in seeds.values():
+            if label is not None:
+                seed_counts[label] += 1
+        for group in groups:
             cid = group["candidate_id"]
             widths[cid] = float((group.get("width_analysis") or {}).get("width_median_px") or 8.0)
-            rebuilt = _candidate_mask(image,role,group)
+            rebuilt = rebuilt_groups[cid]
             if rebuilt is None:
                 issues.append({"candidate_id":cid,"reason":"missing_component_geometry"})
                 continue
+            old_mask,old_origin = rebuilt
+            label = seeds.get(cid)
+            if label is not None and seed_counts[label] == 1:
+                extended = _extend_seed(rebuilt,visible,label)
+                if np.count_nonzero(extended[0]) >= np.count_nonzero(old_mask):
+                    rebuilt = extended
             mask,origin = rebuilt
+            masks[cid] = rebuilt
             pixel_nodes,chains = _pixel_graph(mask,origin)
+            if role in ("P","E"):
+                pixel_nodes,chains = _lane_spine(pixel_nodes,chains)
+            detail = {"candidate":cid,"role":role,"roi_bbox":group["bbox"],
+                      "route_bbox":[origin[0],origin[1],origin[0]+mask.shape[1],origin[1]+mask.shape[0]],
+                      "roi_pixels":int(np.count_nonzero(old_mask)),
+                      "route_pixels":int(np.count_nonzero(mask)),
+                      "shared_seed":label is not None and seed_counts[label] > 1,
+                      "endpoints":[info["point"] for info in pixel_nodes.values() if info["degree"] <= 1]}
+            extension_details.append(detail)
+            APP_LOG.info("[ROUTE_ANALYSIS] revision=%s component=%s",revision,detail)
             if not pixel_nodes:
                 issues.append({"candidate_id":cid,"reason":"empty_centerline"})
                 continue
@@ -178,7 +312,9 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision):
         for nid in terminals[role]:
             if adj[nid]:
                 eid,_,rev = adj[nid][0]
-                outward[nid] = _outward(edges[eid]["points"],not rev)
+                line = edges[eid]["points"]
+                outward[nid] = _outward(line,not rev)
+                endpoint_lengths[nid] = sum(_distance(p,q) for p,q in zip(line,line[1:]))
     linked_in,linked_out = set(),set()
 
     def reject(kind, reason, a, target, gap, ca=None, cb=None):
@@ -215,7 +351,8 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision):
             return
         pa,pb = na["point"],nb["point"]
         gap = _distance(pa,pb)
-        if gap > max_gap:
+        limit = float(rules.get("exit_gap_px",55)) if kind == "I_E" else max_gap
+        if gap > limit:
             reject(kind,"distance",a,nb,gap)
             return
         va,vb = outward.get(a),outward.get(b)
@@ -224,10 +361,17 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision):
             delta = (np.asarray(pb,dtype=float)-pa)/gap
             ca = float(np.dot(va,delta)) if va is not None else None
             cb = float(np.dot(vb,-delta)) if vb is not None else None
-        if gap > near and (ca is None or cb is None or ca < cos_limit or cb < cos_limit):
+        # A tiny orange fragment does not yield a reliable tangent. For I→E
+        # only, allow that side to be uncertain if the blue lane strongly
+        # faces the orange endpoint; the distance and phase still constrain it.
+        short_orange = (kind == "I_E" and endpoint_lengths.get(a,0) < 5
+                        and cb is not None and cb >= .75)
+        if gap > near and ((not short_orange and (ca is None or ca < cos_limit))
+                           or cb is None or cb < cos_limit):
             reject(kind,"tangent",a,nb,gap,ca,cb)
             return
-        register(a,b,kind,"endpoint_to_endpoint",ca,cb)
+        register(a,b,kind,"short_orange_tangent_review" if short_orange
+                 else "endpoint_to_endpoint",ca,cb)
 
     for a in terminals["P"]:
         for b in terminals["I"]:
@@ -308,6 +452,40 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision):
             else:
                 register(nid,target,kind,"endpoint_to_interior",cosine,None)
 
+    def route_outlines(parts):
+        # Assign pixels of a branched I component to the selected graph
+        # segments, rather than drawing a stroke around every skeleton edge.
+        chosen = defaultdict(set)
+        for part in parts:
+            if part["role"] in ROLES:
+                chosen[part["candidate_id"]].add(part["edge_id"])
+        polygons = []
+        for cid,ids in chosen.items():
+            cache_key = (cid,tuple(sorted(ids)))
+            if cache_key not in outline_cache:
+                mask,(ox,oy) = masks[cid]
+                remaining = [e for e in edges.values()
+                             if e["candidate_id"] == cid and not e.get("superseded")
+                             and e["edge_id"] not in ids]
+                selected = mask
+                if cid.startswith("I") and remaining:
+                    def raster(lines):
+                        seed = np.zeros(mask.shape,np.uint8)
+                        for line in lines:
+                            pts = (np.asarray(line,dtype=np.int32)-[ox,oy]).astype(np.int32)
+                            cv2.polylines(seed,[pts],False,255,1)
+                        return cv2.distanceTransform(255-seed,cv2.DIST_L2,5)
+                    yes = raster([edges[eid]["points"] for eid in ids])
+                    no = raster([e["points"] for e in remaining])
+                    selected = np.uint8((mask != 0) & (yes <= no+.5))*255
+                contours,_ = cv2.findContours(selected,cv2.RETR_EXTERNAL,cv2.CHAIN_APPROX_SIMPLE)
+                outline_cache[cache_key] = [
+                    (cv2.approxPolyDP(c,.65,True).reshape(-1,2)+[ox,oy]).tolist()
+                    for c in contours if cv2.contourArea(c) >= 1
+                ]
+            polygons.extend(outline_cache[cache_key])
+        return polygons
+
     for role in ROLES:
         APP_LOG.info("[ROUTE_ANALYSIS] revision=%s role=%s endpoints=%s",
                      revision,role,[{"node":nid,"candidate":nodes[nid]["candidate_id"],
@@ -363,6 +541,9 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision):
                            "exit_ids":ids["E"],"status":"connected_candidate" if complete else "incomplete",
                            "reason":why,"review_flags":sorted(set(flags)),
                            "parts":parts,"end_point":terminal["point"],
+                           "outline_polygons":route_outlines(parts),
+                           "entered_exit_candidate":terminal["candidate_id"] if terminal["role"] == "E" else None,
+                           "exit_terminal_reached":complete,
                            "start_point":parts[0]["points"][0] if parts else terminal["point"]}
             if complete:
                 routes.append(entry)
@@ -386,9 +567,13 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision):
                     and edges[trail[-1][0]]["role"] == "E"):
                 save(nid,trail,"exit_endpoint",flags)
                 continue
-            possible = [(eid,other,rev) for eid,other,rev in adj[nid] if other not in visited]
+            possible = [(eid,other,rev) for eid,other,rev in adj[nid]
+                        if other not in visited and
+                        (node["role"] != "E" or
+                         (edges[eid]["role"] == "E" and edges[eid]["candidate_id"] == node["candidate_id"]))]
             if not possible:
-                save(nid,trail,"no_further_connection",flags)
+                save(nid,trail,"no_next_edge_inside_exit" if node["role"] == "E"
+                     else "no_further_connection",flags)
                 continue
             for eid,other,rev in reversed(possible):
                 edge = edges[eid]
@@ -399,9 +584,9 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision):
             r["route_id"] = pid if len(routes)==1 else f"{pid}-{i}"
             if truncated:
                 r["review_flags"] = sorted(set(r["review_flags"]+["search_truncated"]))
-            APP_LOG.info("[ROUTE_ANALYSIS] revision=%s route=%s status=%s P=%s I=%s E=%s reason=%s flags=%s",
+            APP_LOG.info("[ROUTE_ANALYSIS] revision=%s route=%s status=%s P=%s I=%s E=%s exit_terminal_reached=%s end=%s reason=%s flags=%s",
                          revision,r["route_id"],r["status"],pid,r["intersection_ids"],
-                         r["exit_ids"],r["reason"],r["review_flags"])
+                         r["exit_ids"],r["exit_terminal_reached"],r["end_point"],r["reason"],r["review_flags"])
         count = len(routes)
         for i,r in enumerate(incomplete,1):
             r["route_id"] = f"{pid}-Q{i}"
@@ -412,11 +597,11 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision):
                                  "route_count":len(routes),"connected_count":count,
                                  "incomplete_count":incomplete_count,"incomplete_retained":len(incomplete),"states":states,
                                  "search_truncated":truncated,
-                                 "status":"search_truncated" if truncated else "candidate" if routes else "no_centerline"})
+                                 "status":"search_truncated" if truncated else "candidate" if routes else "incomplete" if incomplete_count else "no_centerline"})
         all_routes.extend(routes)
         APP_LOG.info("[ROUTE_ANALYSIS] revision=%s approach_summary=%s",revision,approach_results[-1])
     APP_LOG.info("[ROUTE_ANALYSIS] revision=%s geometry_issues=%s",revision,issues)
-    return {"method":"skeleton_all_simple_paths_v2_interior_links","rules":rules,
+    return {"method":"skeleton_all_simple_paths_v3_visible_lane_extent","rules":rules,
             "status":"candidate_needs_review" if all_routes else "insufficient_evidence",
             "route_count":len(all_routes),
             "connected_count":sum(r["status"]=="connected_candidate" for r in all_routes),
@@ -426,6 +611,6 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision):
             "incomplete_count":sum(a["incomplete_count"] for a in approach_results),
             "graph":{"nodes":list(nodes.values()),"edges":[e for e in edges.values() if not e.get("superseded")]},
             "rejected_link_counts":dict(rejected),"rejected_link_samples":dict(rejected_samples),
-            "geometry_issues":issues,
+            "geometry_issues":issues,"component_extensions":extension_details,
             "limitations":["2d_crossings_not_proven_connections","interior_links_are_hypotheses",
-                           "existing_p_i_e_candidate_roi_limits","same_color_p_e_fragments_not_bridged"]}
+                           "orange_candidate_roi_limits","visible_extent_only","p_e_spine_longest_geodesic","same_color_p_e_fragments_not_bridged"]}

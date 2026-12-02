@@ -220,8 +220,9 @@
       "max_gap_angle_deg": 80,
       "max_states_per_approach": 50000,
       "max_routes_per_approach": 256,
-      "note": "현장 보정용: 끝점 간 40px/80도, 근접 5px, 주황 중심선 중간 접속 14px. 추정 연결은 검수 필요.",
-      "interior_gap_px": 14
+      "note": "현장 보정용: P-I/I-I 40px, I-E 55px, 접선 80도, 근접 5px, 중간 접속 14px. 짧은 I 조각 접선은 E 방향이 강하게 일치하면 검수 후보로 허용.",
+      "interior_gap_px": 14,
+      "exit_gap_px": 55
     }
   }
 }
