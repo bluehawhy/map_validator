@@ -31,7 +31,10 @@ from .analysis.input_tool.local_road_arrow import (
     local_road_arrow_candidates, paint_arrow_candidates,
 )
 from .analysis.input_tool.red_marker import find_red_marker
-from .individual_capture_index import analysis_report_path, capture_directory, list_individual_capture_files
+from .individual_capture_index import (
+    analysis_report_path, capture_directory, list_individual_capture_files,
+    list_legacy_capture_files, require_capture_file,
+)
 from .individual_evidence import build_overlay_candidates
 from .analysis.input_tool.candidate_rgb import attach_candidate_rgb_diagnostics
 from .analysis.input_tool.route_graph import analyze_routes
@@ -109,13 +112,13 @@ def capture_and_analyze(
     validate_case_id(case_id)
     if existing_revision is None and (input_tool_image is None or input_tool_image.size == 0):
         raise ValueError("input_tool 촬영 이미지가 비었습니다.")
+    selected_raw = (require_capture_file(folder, int(existing_revision))
+                    if existing_revision is not None else None)
     target_dir = capture_directory(folder, "input_tool", create=True)
     manifest_path = target_dir / MANIFEST
-    legacy_manifest = folder / MANIFEST
-    read_manifest = manifest_path if manifest_path.exists() else legacy_manifest
-    if read_manifest.is_symlink():
+    if manifest_path.is_symlink():
         raise ValueError("심볼릭 링크 촬영 기록은 사용할 수 없습니다.")
-    manifest = json.loads(read_manifest.read_text(encoding="utf-8")) if read_manifest.exists() else {
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.exists() else {
         "schema_version": 1, "case_id": case_id, "history": [],
     }
     if not isinstance(manifest, dict) or manifest.get("schema_version") != 1 or manifest.get("case_id") != case_id:
@@ -130,20 +133,20 @@ def capture_and_analyze(
                     recorded_revisions.add(int(entry.get("revision", -1)))
                 except (TypeError, ValueError):
                     pass
-        revision = max({0, *original_files.keys(), *recorded_revisions}) + 1
+        # Reserve old filenames only so unsupported list entries never get reused.
+        revision = max({0, *original_files, *recorded_revisions,
+                        *list_legacy_capture_files(folder)}) + 1
         while (target_dir / f"input_tool_r{revision:03d}.png").exists():
             revision += 1
     else:
         revision = int(existing_revision)
         if revision not in original_files:
-            raise FileNotFoundError(
-                f"선택한 개별 촬영 원본 input_tool_r{revision:03d}.png가 없습니다."
-            )
+            require_capture_file(folder, revision)
         if recovered or not manifest_path.is_file():
             _write_json(manifest_path, manifest)
 
     raw_path = (target_dir / f"input_tool_r{revision:03d}.png"
-                if existing_revision is None else original_files[revision])
+                if existing_revision is None else selected_raw)
     if existing_revision is None:
         ok, encoded_frame = cv2.imencode(".png", input_tool_image)
         if not ok:

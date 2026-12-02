@@ -16,7 +16,10 @@ import numpy as np
 
 from .analysis.findings import unknown
 from .analysis.roadview import colored_guidance, guidance_line, lane_arrows, lane_count, road_presence
-from .individual_capture_index import analysis_report_path, capture_directory, list_individual_capture_files
+from .individual_capture_index import (
+    analysis_report_path, capture_directory, list_individual_capture_files,
+    list_legacy_capture_files, require_capture_file,
+)
 from .stage_types import validate_case_id
 from .stop_line import detect_roadview_stop_line
 
@@ -37,7 +40,8 @@ def capture_roadview(folder: Path, case_id: str, image: np.ndarray, *, unassigne
     if image is None or not image.size:
         raise ValueError("도로뷰 촬영 이미지가 비었습니다.")
     directory = capture_directory(folder, "roadview", create=True)
-    revision = max(list_individual_capture_files(folder, source="roadview"), default=0) + 1
+    revision = max({0, *list_individual_capture_files(folder, source="roadview"),
+                    *list_legacy_capture_files(folder, source="roadview")}) + 1
     ok, encoded = cv2.imencode(".png", image)
     if not ok:
         raise RuntimeError("도로뷰 원본 PNG 인코딩 실패")
@@ -73,9 +77,7 @@ def analyze_roadview(folder: Path, case_id: str, revision: int, *,
                      model_name: str, stop_line_threshold: float,
                      progress, check_stop) -> dict:
     validate_case_id(case_id)
-    raw = list_individual_capture_files(folder, source="roadview").get(revision)
-    if raw is None:
-        raise FileNotFoundError("선택한 도로뷰 원본 PNG가 없습니다.")
+    raw = require_capture_file(folder, revision, source="roadview")
     image = cv2.imdecode(np.fromfile(str(raw), dtype=np.uint8), cv2.IMREAD_COLOR)
     if image is None:
         raise ValueError("선택한 도로뷰 PNG를 읽을 수 없습니다.")

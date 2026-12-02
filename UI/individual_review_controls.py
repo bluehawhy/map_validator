@@ -3,7 +3,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from map_validator.individual_capture_index import list_individual_capture_files
+from map_validator.individual_capture_index import (
+    capture_unavailable_reason, list_individual_capture_files, list_legacy_capture_files,
+)
 from .evidence_layers import EvidenceLayers
 
 from PyQt6.QtCore import Qt, pyqtSignal
@@ -147,16 +149,21 @@ class IndividualReviewControls(QWidget):
                 # Raw PNGs are authoritative: the manifest may have been
                 # deleted or partially cleared by the inspector.
                 try:
-                    for revision in list_individual_capture_files(folder, source=self.source):
-                        candidates.append((folder, revision))
+                    current = list_individual_capture_files(folder, source=self.source)
+                    legacy = list_legacy_capture_files(folder, source=self.source)
+                    for revision in current:
+                        candidates.append((folder, revision, False))
+                    for revision in legacy.keys() - current.keys():
+                        candidates.append((folder, revision, True))
                 except OSError:
                     continue
         candidates.sort(key=lambda item: (item[0].name.casefold(), item[1]), reverse=True)
         self.combo.blockSignals(True)
         self.combo.clear()
         chosen = -1
-        for i, (folder, revision) in enumerate(candidates):
-            self.combo.addItem(f"{folder.name}  ·  r{revision:03d}", (str(folder), revision))
+        for i, (folder, revision, legacy) in enumerate(candidates):
+            suffix = " · 이전 구조 · 분석 불가" if legacy else ""
+            self.combo.addItem(f"{folder.name}  ·  r{revision:03d}{suffix}", (str(folder), revision))
             if saved == (str(folder), revision):
                 chosen = i
         if candidates:
@@ -166,9 +173,14 @@ class IndividualReviewControls(QWidget):
         self.combo.blockSignals(False)
         self._selection_updated()
 
+    def selection_is_analyzable(self) -> bool:
+        selection = self.current_selection()
+        return (selection is not None
+                and capture_unavailable_reason(*selection, source=self.source) is None)
+
     def _selection_updated(self, _index=None) -> None:
         selection = self.current_selection()
-        self.analyze_button.setEnabled(selection is not None)
+        self.analyze_button.setEnabled(self.selection_is_analyzable())
         self.selection_changed.emit(selection)
 
     def set_overlay(self, path: Path | None, *, analysis: dict | None = None) -> None:

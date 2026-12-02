@@ -888,7 +888,9 @@ class MainWindow(QMainWindow):
         self.roadview_controls.reload(root, preferred=preferred)
 
     def _on_roadview_selection_changed(self, selection) -> None:
-        from map_validator.individual_capture_index import analysis_report_path, list_individual_capture_files
+        from map_validator.individual_capture_index import (
+            analysis_report_path, capture_unavailable_reason, list_individual_capture_files,
+        )
         controls = self.roadview_controls
         controls.set_overlay(None)
         controls.details.clear()
@@ -896,6 +898,12 @@ class MainWindow(QMainWindow):
             controls.status_label.setText("저장 경로에 도로뷰 촬영본이 없습니다.")
             return
         folder, revision = selection
+        reason = capture_unavailable_reason(folder, revision, source="roadview")
+        if reason is not None:
+            controls.analyze_button.setEnabled(False)
+            controls.status_label.setText(reason)
+            controls.details.setPlainText(reason)
+            return
         controls.status_label.setText(f"선택: {folder.name} · r{revision:03d} · 도로 선형 분석 가능")
         try:
             raw = list_individual_capture_files(folder, source="roadview").get(revision)
@@ -953,10 +961,18 @@ class MainWindow(QMainWindow):
             self.individual_status.setText("저장 경로에 입력툴 촬영본이 없습니다.")
             return
         folder, revision = selection
+        from map_validator.individual_capture_index import (
+            analysis_report_path, capture_unavailable_reason, list_individual_capture_files,
+        )
+        reason = capture_unavailable_reason(folder, revision)
+        if reason is not None:
+            self.individual_analyze_btn.setEnabled(False)
+            self.individual_status.setText(reason)
+            self.individual_details.setPlainText(reason)
+            return
         self.individual_status.setText(
             f"선택: {folder.name} · r{revision:03d} · 입력 선형 분석 가능"
         )
-        from map_validator.individual_capture_index import analysis_report_path, list_individual_capture_files
         report = analysis_report_path(folder, revision, existing=True)
         if not report.is_file() or report.is_symlink():
             return
@@ -989,8 +1005,20 @@ class MainWindow(QMainWindow):
             selected = (self.individual_controls.current_selection() if action == "analyze_individual"
                         else self.roadview_controls.current_selection() if action == "analyze_roadview_individual"
                         else None)
-            if action in ("analyze_individual", "analyze_roadview_individual") and selected is None:
-                raise ValueError("먼저 저장 경로의 촬영 항목을 선택하세요.")
+            if action in ("analyze_individual", "analyze_roadview_individual"):
+                if selected is None:
+                    raise ValueError("먼저 저장 경로의 촬영 항목을 선택하세요.")
+                from map_validator.individual_capture_index import capture_unavailable_reason
+                controls = (self.individual_controls if action == "analyze_individual"
+                            else self.roadview_controls)
+                reason = capture_unavailable_reason(*selected, source=controls.source)
+                if reason is not None:
+                    controls.set_overlay(None)
+                    controls.status_label.setText(reason)
+                    controls.details.setPlainText(reason)
+                    controls.analyze_button.setEnabled(False)
+                    self._log(reason, logging.WARNING)
+                    return
             if action not in independent and not case_id and not cfg["windows"].get(
                 "intersection_review_title", ""
             ).strip():
@@ -1050,10 +1078,10 @@ class MainWindow(QMainWindow):
             and self._individual_overlay_path.is_file()
         )
         self.individual_analyze_btn.setEnabled(
-            not busy and self.individual_controls.current_selection() is not None
+            not busy and self.individual_controls.selection_is_analyzable()
         )
         self.roadview_controls.analyze_button.setEnabled(
-            not busy and self.roadview_controls.current_selection() is not None
+            not busy and self.roadview_controls.selection_is_analyzable()
         )
         road_evidence = self.roadview_controls._overlay_path
         self.roadview_controls.overlay_button.setEnabled(
