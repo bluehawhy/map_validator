@@ -10,6 +10,7 @@ When the colors are missing, fragmented or ambiguous, return 'unknown'.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import logging
 from itertools import product
 from math import atan2, degrees
 from typing import Any
@@ -33,23 +34,57 @@ class _Line:
 
 
 def _canvas(image: np.ndarray) -> tuple[int, int]:
-    """Identify the large dark map viewport rather than toolbars or status."""
+    """Identify the dark map viewport, bridging short internal bright bands.
+
+    The map can contain long horizontal road markings and status text. Such
+    rows must not turn the lower half of the viewport into a separate canvas.
+    Only bridge gaps between observed dark runs; never extend the outside
+    edges by padding. A nearly all-bright band is treated as a UI separator.
+    """
     h, w = image.shape[:2]
     dark = np.mean(np.max(image, axis=2) < 82, axis=1)
     good = dark >= 0.52
-    # The drawing area is the longest sequence of mainly dark rows.
-    best = (0, 0)
+    max_gap = max(8, round(h * .05))
+    min_gap_dark_median = .15
+
+    # Half-open row intervals, in original image coordinates.
+    raw_runs = []
     start = None
     for i in range(h + 1):
         active = i < h and bool(good[i])
         if active and start is None:
             start = i
         if not active and start is not None:
-            if i - start > best[1] - best[0]:
-                best = (start, i)
+            raw_runs.append((start, i))
             start = None
-    if best[1] - best[0] < max(60, h // 5):
-        return max(0, int(h * .15)), max(1, int(h * .97))
+
+    merged = []
+    bridged_gaps = []
+    for top, bottom in raw_runs:
+        if merged:
+            prev_top, prev_bottom = merged[-1]
+            gap = top - prev_bottom
+            if (0 < gap <= max_gap
+                    and float(np.median(dark[prev_bottom:top])) >= min_gap_dark_median):
+                merged[-1] = (prev_top, bottom)
+                bridged_gaps.append((prev_bottom, top))
+                continue
+        merged.append((top, bottom))
+
+    best = max(merged, key=lambda bounds: bounds[1] - bounds[0], default=(0, 0))
+    raw_best = max(raw_runs, key=lambda bounds: bounds[1] - bounds[0], default=(0, 0))
+    fallback = best[1] - best[0] < max(60, h // 5)
+    if fallback:
+        best = (max(0, int(h * .15)), max(1, int(h * .97)))
+
+    logging.getLogger(__name__).info(
+        "[CANVAS_ANALYSIS] image=%dx%d dark_row_threshold=0.52 "
+        "max_gap_px=%d min_gap_dark_median=%.2f raw_best=%s "
+        "raw_runs=%d merged_runs=%d bridged_gap_count=%d bridged_gaps=%s "
+        "canvas_y=%s fallback=%s",
+        w, h, max_gap, min_gap_dark_median, raw_best, len(raw_runs),
+        len(merged), len(bridged_gaps), bridged_gaps[:30], best, fallback,
+    )
     return best
 
 
