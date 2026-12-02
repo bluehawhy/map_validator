@@ -458,3 +458,9 @@ output.directory/
 - UI 경계 검출 성공 시 계산 중심 ±10px 이내의 빨간 사각형 중심만 승인 후보로 삼는다(잘림 방지용 실제 검색 ±22px). 기존 HSV/3×3 opening/형태 필터 유지. 확인된 빨간점 좌표를 사용하되, 없거나 모호하면 계산 중심을 임시 ROI 기준으로 사용하고 `status=canvas_center_fallback`, `point_source=viewport_center`, `red_marker_confirmed=false`로 분리한다. 경계 미확인 시 기존 탐색을 유지하며 계산 중심만으로 ROI를 생성하지 않는다.
 - `[CANVAS_ANALYSIS]`, 기존 현재위치 로그와 결과 JSON의 `diagnostics.canvas_detection`, `point_source`, `red_marker_confirmed`, `detected_marker_point`에 근거 저장. UI에 계산 중심점/빨간점 미확인과 CENTER FALLBACK을 구분 표시한다. 기존 RGB·굵기 기준, ROI 비율, 원본 WGC, 수동 최종 검수는 유지한다.
 - UI 경계 밝기/행 비율 및 탐색 범위는 현장 검증 필요 초기값이다. 다양한 창 크기, DPI, 테마 및 도면 가림에 따라 fallback이 발생할 수 있다. 원본 PNG 재분석 및 별도 테스트 코드/실행은 하지 않았다.
+
+## 2026-12-02 개별 정지선 검출 최소 길이 및 단계별 진단
+
+- 창 해상도에 비례하던 `max(14, round(min(h,w)*.042))` 최소 길이를 `blue_markings.stop_line_detection.min_line_length_px`로 변경한다. 초기값 14px(원본 이미지 픽셀, 해상도와 무관). Hough 투표 기준은 기존 수식 `max(9, minimum//2)`, 연결 gap 5px 유지. 최소 길이로 인한 후보 누락을 줄이기 위한 보정이며 현장 확인 필요.
+- `[STOP_ANALYSIS]` INFO 로그 5단계: ROI/RGB/길이 및 기존 해상도 비례 길이 → RGB 마스크 원본 픽셀 수/8연결 객체 → 2×2 closing 이후 픽셀 수/연결 객체 → Hough 반환/채택/탈락 수와 길이 → S/G 개수 및 검출 실패 단계. 연결 객체는 원본 좌표 bbox, 픽셀 수, 회전 외접 사각형 장·단변(픽셀 중심 간 길이), ROI 경계 접촉 여부를 기록한다. 로그는 각 단계 최대 20개 샘플, JSON `checks.stop_line.detection_diagnostics`에는 전체 연결 객체 및 길이 탈락 선분을 보존한다. Hough가 내부적으로 반환하지 않은 선분은 탈락 목록으로 볼 수 없으므로 원시 마스크/연결 객체와 비교한다.
+- RGB(0,255,255) 및 허용 오차 0, STOP ROI, 2×2 closing, 선 그룹 병합 조건, 다른 객체 검출 및 실제 정지선 여부의 사람 최종 확인은 유지한다. 검출 후보 0개는 정지선 없음 확정이 아니다. 14px는 초기 현장 검증값이며 짧은 잡음 후보 증가 가능성이 있다. 별도 테스트 코드/실행 없음.

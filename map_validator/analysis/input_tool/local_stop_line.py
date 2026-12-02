@@ -5,6 +5,8 @@ candidate detection must NOT claim a verified stop line or absence.
 """
 from __future__ import annotations
 
+import logging
+
 import cv2
 import numpy as np
 
@@ -12,20 +14,50 @@ from ..findings import unknown
 from ..line_grouping import group_line_segments
 from .blue_palette import blue_color_mask, blue_palette
 
+APP_LOG = logging.getLogger(__name__)
+
+
+def _mask_components(mask: np.ndarray, origin: tuple[int, int]) -> list[dict]:
+    """Describe colour components before/after closing, not verified lines."""
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    ox, oy = origin
+    components = []
+    for index in range(1, count):
+        x, y, w, h, area = (int(v) for v in stats[index])
+        ys, xs = np.nonzero(labels[y:y+h, x:x+w] == index)
+        points = np.column_stack((xs, ys)).astype(np.float32)
+        sides = cv2.minAreaRect(points)[1]
+        components.append({
+            "bbox": [x+ox, y+oy, w, h],
+            "pixels": area,
+            "oriented_span_px": round(float(max(sides)), 2),
+            "oriented_short_side_px": round(float(min(sides)), 2),
+            "touches_roi_edge": bool(x == 0 or y == 0 or x+w == mask.shape[1]
+                                     or y+h == mask.shape[0]),
+        })
+    return sorted(components, key=lambda c: (c["oriented_span_px"], c["pixels"]),
+                  reverse=True)
+
+
+def _skip(reason: str) -> dict:
+    APP_LOG.warning("[STOP_ANALYSIS] status=not_analyzed reason=%s", reason)
+    return {**unknown(reason), "roi": None}
+
 
 def local_stop_line_candidates(
     image: np.ndarray, point: list[float] | None, overlay: np.ndarray,
     *, canvas_bounds: list[int] | None = None,
 ) -> dict:
     if point is None or canvas_bounds is None or len(canvas_bounds) != 4:
-        return {**unknown("현재 위치 또는 도면 경계 미확인"),"roi":None}
+        return _skip("현재 위치 또는 도면 경계 미확인")
     h,w = image.shape[:2]
     left,top,right,bottom = map(int,canvas_bounds)
     left,top,right,bottom = max(0,left),max(0,top),min(w,right),min(h,bottom)
     cx,cy = map(float,point)
     if not (left <= cx < right and top <= cy < bottom):
-        return {**unknown("차량 현재 위치가 도면 밖입니다."),"roi":None}
-    rule = blue_palette()["stop_roi"]
+        return _skip("차량 현재 위치가 도면 밖입니다.")
+    palette = blue_palette()
+    rule = palette["stop_roi"]
     half = max(int(rule["min_half_width_px"]),
                round((right-left)*float(rule["half_width_fraction"])))
     above = max(int(rule["min_above_px"]),
@@ -36,29 +68,66 @@ def local_stop_line_candidates(
     y0 = max(top,round(cy)-above)
     y1 = min(bottom,round(cy)+below)
     if x1<=x0 or y1<=y0:
-        return {**unknown("STOP ROI가 유효하지 않습니다."),"roi":None}
+        return _skip("STOP ROI가 유효하지 않습니다.")
     roi = image[y0:y1,x0:x1]
 
-    # RGB(0,255,255) is the dedicated stop-line colour; reject the other
-    # three blue classes, including pure blue intersection outlines.
-    cyan = blue_color_mask(roi, "stop_line")
-    cyan = cv2.morphologyEx(cyan, cv2.MORPH_CLOSE, np.ones((2, 2), np.uint8))
-    # Keep the old per-image line sensitivity. Scaling the minimum line
-    # length with the wider ROI would silently discard shorter stop lines.
-    minimum = max(14, round(min(h, w) * .042))
+    # Line lengths are source-image pixels, independent of window size.
+    # Keep the original colour mask and morphology settings.
+    detection = palette.get("stop_line_detection", {})
+    minimum = int(detection.get("min_line_length_px", 14))
+    if minimum < 2:
+        raise ValueError("정지선 최소 선분 길이는 2px 이상이어야 합니다.")
+    threshold = max(9, minimum // 2)
+    max_gap = 5
+    previous_minimum = max(14, round(min(h, w) * .042))
+    rgb = list(palette["colors"]["stop_line"]["rgb"])
+    tolerance = int(palette["tolerance_per_channel"])
+    APP_LOG.info(
+        "[STOP_ANALYSIS][1/5] image=%dx%d roi=%s point=%s rgb=%s tolerance=%d "
+        "min_length_px=%d previous_scaled_min_px=%d hough_threshold=%d max_gap_px=%d",
+        w, h, [x0,y0,x1,y1], [cx,cy], rgb, tolerance,
+        minimum, previous_minimum, threshold, max_gap,
+    )
+    raw_mask = blue_color_mask(roi, "stop_line")
+    raw_pixels = int(cv2.countNonZero(raw_mask))
+    raw_components = _mask_components(raw_mask, (x0,y0))
+    APP_LOG.info(
+        "[STOP_ANALYSIS][2/5] raw_color_pixels=%d raw_components=%d top20=%s",
+        raw_pixels, len(raw_components), raw_components[:20],
+    )
+    cyan = cv2.morphologyEx(raw_mask, cv2.MORPH_CLOSE, np.ones((2, 2), np.uint8))
+    closed_pixels = int(cv2.countNonZero(cyan))
+    closed_components = _mask_components(cyan, (x0,y0))
+    APP_LOG.info(
+        "[STOP_ANALYSIS][3/5] close_kernel=2x2 before=%d after=%d "
+        "pixel_delta=%d closed_components=%d top20=%s",
+        raw_pixels, closed_pixels, closed_pixels-raw_pixels,
+        len(closed_components), closed_components[:20],
+    )
     hough = cv2.HoughLinesP(
-        cyan, 1, np.pi / 180, threshold=max(9, minimum // 2),
-        minLineLength=minimum, maxLineGap=5,
+        cyan, 1, np.pi / 180, threshold=threshold,
+        minLineLength=minimum, maxLineGap=max_gap,
     )
     lines = []
+    rejected_lines = []
+    hough_count = 0 if hough is None else len(hough)
     if hough is not None:
         for x_a, y_a, x_b, y_b in hough[:, 0]:
             distance = float(np.hypot(int(x_b) - int(x_a), int(y_b) - int(y_a)))
-            if distance < minimum:
-                continue
             endpoints = [[int(x_a + x0), int(y_a + y0)],
                          [int(x_b + x0), int(y_b + y0)]]
-            lines.append({"endpoints": endpoints, "length_px": round(distance, 1)})
+            item = {"endpoints": endpoints, "length_px": round(distance, 2)}
+            if distance < minimum:
+                rejected_lines.append({**item, "reason": "below_minimum_length"})
+                continue
+            lines.append(item)
+    APP_LOG.info(
+        "[STOP_ANALYSIS][4/5] hough_count=%d accepted=%d rejected=%d "
+        "accepted_lengths_top20=%s rejected_top20=%s",
+        hough_count, len(lines), len(rejected_lines),
+        sorted((line["length_px"] for line in lines), reverse=True)[:20],
+        rejected_lines[:20],
+    )
     lines.sort(key=lambda line: line["length_px"], reverse=True)
     total_segments = len(lines)
     # The geometry grouping is shared with future lane/centre-line detectors.
@@ -79,6 +148,33 @@ def local_stop_line_candidates(
     }
     for line in lines:
         line["group_id"] = member_groups[line["candidate_id"]]
+
+    failure_stage = (
+        "no_matching_rgb_pixels" if raw_pixels == 0
+        else "empty_after_closing" if closed_pixels == 0
+        else "no_hough_segments" if hough_count == 0
+        else "all_hough_segments_below_minimum" if not lines
+        else "no_groups" if not groups
+        else None
+    )
+    diagnostics = {
+        "rgb": rgb, "tolerance_per_channel": tolerance,
+        "min_line_length_px": minimum, "previous_scaled_min_length_px": previous_minimum,
+        "hough_threshold": threshold, "max_line_gap_px": max_gap,
+        "raw_color_pixels": raw_pixels, "raw_component_count": len(raw_components),
+        "raw_components": raw_components,
+        "closed_color_pixels": closed_pixels, "closed_component_count": len(closed_components),
+        "closed_components": closed_components,
+        "hough_count": hough_count, "accepted_count": len(lines),
+        "rejected_count": len(rejected_lines), "rejected_segments": rejected_lines,
+        "group_count": len(groups), "failure_stage": failure_stage,
+    }
+    APP_LOG.info(
+        "[STOP_ANALYSIS][5/5] fragments=%d groups=%d failure_stage=%s groups_top20=%s",
+        len(lines), len(groups), failure_stage,
+        [{"id": g["group_id"], "length_px": g["length_px"],
+          "member_ids": g["member_ids"], "endpoints": g["endpoints"]} for g in groups[:20]],
+    )
 
     # Review only fitted groups; raw S fragments remain in the JSON and
     # can be drawn on the separate debug overlay.
@@ -116,7 +212,8 @@ def local_stop_line_candidates(
     return {
         "value": None,
         "confidence": None,
-        "method": "red_marker_local_cyan_lines_v6_position_relative",
+        "method": "red_marker_local_cyan_lines_v7_fixed_pixel_length",
+        "detection_diagnostics": diagnostics,
         "reason": ("빨간 기준점 주변의 시안색 선 후보입니다. 정지선/도로 경계의 구별은 수동 검증이 필요합니다."
                    if lines else "빨간 기준점 주변에서 시안색 선 후보를 찾지 못했습니다. 정지선 없음으로 확정하지 않습니다."),
         "roi": [x0,y0,x1,y1],

@@ -209,6 +209,10 @@
       "split_width_px": 7,
       "min_samples": 3,
       "note": "임시 픽셀 굵기 기준. 중앙값 7px 이상 E, 미만 U; 25~75 백분위가 경계 양쪽이면 Q. 주변 RGB는 미사용. 줌별 현장 보정 필요."
+    },
+    "stop_line_detection": {
+      "min_line_length_px": 14,
+      "note": "원본 WGC 픽셀 기준 고정 최소 길이. 창 크기와 무관. Hough threshold=max(9,min_line_length_px//2), gap=5px 유지. 현장 조정 가능."
     }
   }
 }
