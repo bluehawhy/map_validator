@@ -253,3 +253,12 @@ output.directory/
 - `map_validator/analysis/input_tool/local_stop_line.py`에서 `detect_stop_line_reference`를 삭제하고 `guide_roi`, `stop_reference` 인수와 연결된 계산을 제거한다. `local_guidance_line.py`에서도 `stop_line_y`, `stop_reference` 인수를 제거한다. `individual_capture.py`는 동일한 `point`와 `canvas_bounds`를 세 검출기에 각각 전달한다. JSON의 `stop_line_reference` 최상위 필드는 새 분석 결과에서 제거하며, 검사 목적 외부 원본 PNG와 이전 분석 이력은 보존한다.
 - 기존 S/G 및 A 공통 STOP ROI, U GUIDE, P PATH, C/W의 내부 후보 검출(`candidate_search_bounds`)은 유지한다. LINE ROI 테두리는 복구하지 않는다. 또한 정지선 검출의 선 길이 계산에서 이미지 크기 변수의 기존 불일치(`height,width` 미정의)를 `h,w`로 바로잡는다.
 - **검증 상태:** 원격 소스·호출 관계 정적 확인만 실시. Windows 현장 실행·자동 테스트 및 테스트 코드 추가는 요청받지 않아 수행하지 않았다.
+
+## 2026-12-02 진입 기준 전체 경로선 후보
+
+- 기존 P/I/E RGB 검출 및 U/E 굵기 구분, 모든 ROI와 사람 검수 정책은 유지한다. `route_graph.py`에서 기존 연결 후보의 원본 색상 마스크와 외곽을 이용해 3×3 closing 후 중심선을 Zhang-Suen 세선화하고, 끝점·분기점 및 그 사이 선형을 그래프로 보존한다.
+- P→I, I↔I, I→E 끝점 연결은 최대 24px 및 양 끝 접선 70도 이내(3.5px 이내는 근접 후보)로 추정한다. 가장 가까운 한 개만 고르지 않고 조건을 충족하는 연결을 모두 보존한다. 설정은 `blue_markings.route_linking`에서 현장 조정한다.
+- 진입별 미연결 끝점에서 DFS로 모든 단순 경로를 탐색한다. 진입 연결이 없으면 현재 위치에 가까운 끝점을 임시 시작점으로 사용한다. 분기 수는 3개 등으로 고정하지 않으며 경로 내 노드 재방문은 금지한다. 과도한 조합 방지를 위해 진입당 50,000 탐색 상태/256 결과 안전 한도를 두고 도달 시 `search_truncated`를 명시한다. 분기/교차, 추정 연결, 복수 시작점을 검수 플래그로 표시한다. 진출 끝까지 도달한 P/I/E 경로는 connected_candidate, 단절은 incomplete. 교통 허용 여부 확정은 아님.
+- 개별 분석 JSON 최상위 `routes`와 `route_analysis`에 각 P별 시작점, P/I/E ID, 분기별 중심선 구간/추정 연결, 상태·플래그, 전체 그래프·연결 진단을 저장한다. INFO `[ROUTE_ANALYSIS]`에 연결 좌표 참조, 거리·접선, 탈락 집계, 경로 및 진입별 결과/한도를 기록한다.
+- 근거 이미지의 진출 경로 아래 `경로선` 트리를 추가한다. P1/P2 부모 체크로 전체 분기 표시, 단일 P1 또는 P1-1/P1-2 등 분기 체크로 해당 경로만 표시한다. 중심선은 P 하늘색/I 주황/E 파랑, 추정 공백 연결은 흰 점선이다. 불완전 경로와 검수 사유는 툴팁 및 상세 결과에서 확인한다.
+- 초기 구현 한계: 기존 ROI 밖 또는 검출되지 않은 색상은 추정하지 않는다. 같은 색 P/E의 떨어진 조각과 다른 후보 중간점에 닿는 연결은 아직 복원하지 않는다. 2D 교차와 실제 연결의 구분, 세선화 분기 잡음, 접선 거리 기준은 현장 보정이 필요하다. 닫힌 단독 순환은 geometry_issues에 남긴다. 별도 테스트 코드/실행 없음.

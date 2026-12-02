@@ -213,6 +213,14 @@
     "stop_line_detection": {
       "min_line_length_px": 14,
       "note": "원본 WGC 픽셀 기준 고정 최소 길이. 창 크기와 무관. Hough threshold=max(9,min_line_length_px//2), gap=5px 유지. 현장 조정 가능."
+    },
+    "route_linking": {
+      "max_gap_px": 24,
+      "near_gap_px": 3.5,
+      "max_gap_angle_deg": 70,
+      "max_states_per_approach": 50000,
+      "max_routes_per_approach": 256,
+      "note": "초기 픽셀 연결 기준. 최대 거리와 양 끝 접선 검사(3.5px 이하는 근접 후보); 분기 수는 고정하지 않고 안전 한도 도달 시 명시."
     }
   }
 }

@@ -48,6 +48,7 @@ class EvidenceLayers(QWidget):
         if not isinstance(candidates, list):
             candidates = build_overlay_candidates(analysis)
         categories = {}
+        subgroups = {}
         for candidate in candidates:
             category = candidate["category"]
             if category not in categories:
@@ -57,6 +58,16 @@ class EvidenceLayers(QWidget):
                 root.setCheckState(0, Qt.CheckState.Unchecked)
                 categories[category] = root
             root = categories[category]
+            parent_label = candidate.get("parent_label")
+            if parent_label:
+                key = (category, parent_label)
+                if key not in subgroups:
+                    parent_item = QTreeWidgetItem(root, [parent_label])
+                    parent_item.setFlags(parent_item.flags() | Qt.ItemFlag.ItemIsUserCheckable |
+                                         Qt.ItemFlag.ItemIsAutoTristate)
+                    parent_item.setCheckState(0, Qt.CheckState.Unchecked)
+                    subgroups[key] = parent_item
+                root = subgroups[key]
             item = QTreeWidgetItem(root, [candidate["label"]])
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             item.setCheckState(0, Qt.CheckState.Unchecked)
@@ -64,15 +75,23 @@ class EvidenceLayers(QWidget):
             metadata = candidate.get("metadata", {})
             details = []
             for key, title in (("length_px", "길이(px)"), ("angle_deg", "기울기(°)"),
-                               ("member_ids", "병합 전 후보"), ("confidence", "신뢰도")):
+                               ("member_ids", "병합 전 후보"), ("confidence", "신뢰도"),
+                               ("approach_id", "진입"), ("intersection_ids", "교차로"),
+                               ("exit_ids", "진출"), ("status", "상태"),
+                               ("reason", "사유"), ("review_flags", "검수 필요")):
                 if metadata.get(key) is not None:
                     details.append(f"{title}: {metadata[key]}")
             if details:
                 item.setToolTip(0, "\n".join(details))
             geometry, label = self._create_graphics(candidate)
             self.layers.append((item, geometry, label))
+        for (_, name), root in subgroups.items():
+            root.setText(0, f"{name} ({root.childCount()})")
+            root.setExpanded(True)
         for category, root in categories.items():
-            root.setText(0, f"{category} ({root.childCount()})")
+            count = (sum(root.child(i).childCount() for i in range(root.childCount()))
+                     if category == "경로선" else root.childCount())
+            root.setText(0, f"{category} ({count})")
             root.setExpanded(not category.startswith("원시 선분") and root.childCount() <= 12)
         if not candidates:
             layout.addWidget(QLabel("표시할 후보 데이터가 없습니다."))
@@ -90,14 +109,25 @@ class EvidenceLayers(QWidget):
         pen.setWidthF(1.2 if candidate.get("debug") else 2.0)
         children = []
         anchor = candidate.get("point")
-        for path in candidate.get("paths", []):
+        route_parts = candidate.get("route_parts")
+        path_specs = (route_parts if route_parts is not None else
+                      [{"points": path} for path in candidate.get("paths", [])])
+        for spec in path_specs:
+            path = spec["points"]
             if len(path) < 2:
                 continue
             points = [QPointF(float(x), float(y)) for x, y in path]
             shape = QPainterPath(points[0])
             for point in points[1:]:
                 shape.lineTo(point)
-            children.append(self.scene.addPath(shape, pen))
+            path_pen = QPen(pen)
+            if route_parts is not None:
+                path_pen.setColor(QColor({"P":"#79abff","I":"#ff8000","E":"#0080ff",
+                                         "gap":"#ffffff"}.get(spec.get("role"),"#ffffff")))
+                path_pen.setWidthF(4.0)
+                if spec.get("kind") == "inferred_gap":
+                    path_pen.setStyle(Qt.PenStyle.DashLine)
+            children.append(self.scene.addPath(shape, path_pen))
             if anchor is None:
                 anchor = path[0]
         for polygon in candidate.get("polygons", []):
@@ -121,7 +151,7 @@ class EvidenceLayers(QWidget):
             children.append(self.scene.addEllipse(
                 x - radius, y - radius, radius * 2, radius * 2, pen))
         geometry = self.scene.createItemGroup(children)
-        geometry.setZValue(10)
+        geometry.setZValue(15 if route_parts is not None else 10)
         label = self.scene.addSimpleText(candidate["label"])
         label.setBrush(QBrush(color))
         font = label.font()

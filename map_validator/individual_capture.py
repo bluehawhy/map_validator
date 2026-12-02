@@ -34,6 +34,7 @@ from .analysis.input_tool.red_marker import find_red_marker
 from .individual_capture_index import list_individual_capture_files
 from .individual_evidence import build_overlay_candidates
 from .analysis.input_tool.candidate_rgb import attach_candidate_rgb_diagnostics
+from .analysis.input_tool.route_graph import analyze_routes
 from .stage_types import validate_case_id
 
 MANIFEST = "individual_capture.json"
@@ -351,6 +352,8 @@ def capture_and_analyze(
         white_markings.get("roi"),
         white_markings.get("classification_status"),
     )
+    route_analysis = analyze_routes(input_tool_image, approach_paths, intersection_paths,
+                                    exit_paths, point, revision)
     now = datetime.now(timezone.utc).isoformat()
     record = {
         "schema_version": 1, "case_id": case_id, "revision": revision,
@@ -392,6 +395,8 @@ def capture_and_analyze(
             "road_id": None, "angle_deg": None, "heading_deg": None,
         },
         "candidate_search_bounds": scan_bounds,
+        "route_analysis": route_analysis,
+        "routes": route_analysis["routes"],
         "checks": {"stop_line": stop_line, "center_line": center_line,
                    "guidance_lines": guide_lines,
                    "approach_paths": approach_paths,

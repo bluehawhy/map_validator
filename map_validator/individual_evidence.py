@@ -104,6 +104,17 @@ def build_overlay_candidates(record: dict) -> list[dict]:
             add(category, label, color, polygons=outlines, point=group.get("point"),
                 source=group)
 
+        if key == "exit_paths":
+            for route in record.get("routes", []):
+                label = route["route_id"]
+                parts = route.get("parts", [])
+                add("경로선", label, "#ffffff", paths=[p["points"] for p in parts],
+                    point=route.get("start_point"), source={
+                        k:v for k,v in route.items() if k != "parts"
+                    }, kind="route")
+                items[-1]["route_parts"] = parts
+                items[-1]["parent_label"] = route["approach_id"]
+
     for candidate in (checks.get("road_arrows") or {}).get("candidates", []):
         label = candidate.get("candidate_id")
         if label:
