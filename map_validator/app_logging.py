@@ -10,12 +10,26 @@ import sys
 import traceback
 import warnings
 from datetime import datetime
-from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 LOG_DIR = ROOT / "logs"
-LOG_FILE = LOG_DIR / "map_validator.log"
+
+
+def _open_session_log() -> tuple[Path, logging.FileHandler]:
+    """Create an exclusive local log for this process, preserving old logs."""
+    stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+    stem = f"map_validator_{stamp}"
+    index = 1
+    while True:
+        suffix = "" if index == 1 else f"_{index:02d}"
+        path = LOG_DIR / f"{stem}{suffix}.log"
+        try:
+            handler = logging.FileHandler(path, mode="x", encoding="utf-8")
+        except FileExistsError:
+            index += 1
+            continue
+        return path, handler
 
 
 class AppLogFormatter(logging.Formatter):
@@ -63,7 +77,7 @@ def log_exception_at_source(logger: logging.Logger, context: str, exc: BaseExcep
 
 
 def configure_app_logging() -> logging.Logger:
-    """Configure rotating local logs and standard warnings once per process."""
+    """Configure one local session log and standard warnings once per process."""
     logger = logging.getLogger("map_validator")
     if getattr(logger, "_map_validator_configured", False):
         return logger
@@ -73,12 +87,7 @@ def configure_app_logging() -> logging.Logger:
     formatter = AppLogFormatter()
     LOG_DIR.mkdir(parents=True, exist_ok=True)
 
-    file_handler = RotatingFileHandler(
-        LOG_FILE,
-        maxBytes=5 * 1024 * 1024,
-        backupCount=3,
-        encoding="utf-8",
-    )
+    log_file, file_handler = _open_session_log()
     file_handler.setFormatter(formatter)
     logger.addHandler(file_handler)
 
@@ -105,5 +114,5 @@ def configure_app_logging() -> logging.Logger:
 
     warnings.showwarning = show_warning
     logger._map_validator_configured = True
-    logger.info("앱 로그 초기화 완료 (파일: %s)", LOG_FILE.name)
+    logger.info("앱 로그 초기화 완료 (파일: %s)", log_file.name)
     return logger
