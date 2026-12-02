@@ -134,6 +134,9 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision):
     adj,terminals,members = defaultdict(list),defaultdict(list),defaultdict(list)
     issues,links = [],[]
     rejected = defaultdict(int)
+    rejected_samples = defaultdict(list)
+    widths = {}
+    interior_gap = float(rules.get("interior_gap_px", 14))
 
     def add_edge(a,b,geometry,role,source,kind="observed_centerline",directed=False):
         eid = len(edges)
@@ -147,6 +150,7 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision):
     for role,finding in zip(ROLES,(approach,intersection,exit_paths)):
         for group in finding.get("groups",[]):
             cid = group["candidate_id"]
+            widths[cid] = float((group.get("width_analysis") or {}).get("width_median_px") or 8.0)
             rebuilt = _candidate_mask(image,role,group)
             if rebuilt is None:
                 issues.append({"candidate_id":cid,"reason":"missing_component_geometry"})
@@ -177,6 +181,34 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision):
                 outward[nid] = _outward(edges[eid]["points"],not rev)
     linked_in,linked_out = set(),set()
 
+    def reject(kind, reason, a, target, gap, ca=None, cb=None):
+        key = kind+"_"+reason
+        rejected[key] += 1
+        sample = {"from_candidate":nodes[a]["candidate_id"],
+                  "from_point":nodes[a]["point"], "to_candidate":target["candidate_id"],
+                  "to_point":target["point"], "gap_px":round(gap,2),
+                  "from_tangent_cos":None if ca is None else round(ca,3),
+                  "to_tangent_cos":None if cb is None else round(cb,3)}
+        bucket = rejected_samples[key]
+        bucket.append(sample)
+        bucket.sort(key=lambda item:item["gap_px"])
+        del bucket[15:]
+
+    def register(a,b,kind,attachment,ca=None,cb=None):
+        na,nb = nodes[a],nodes[b]
+        pa,pb = na["point"],nb["point"]
+        eid = add_edge(a,b,[pa,pb],"gap",None,"inferred_gap",kind != "I_I")
+        links.append({"edge_id":eid,"from_candidate":na["candidate_id"],
+                      "to_candidate":nb["candidate_id"],"from_node":a,"to_node":b,
+                      "from_point":pa,"to_point":pb,"gap_px":round(_distance(pa,pb),2),
+                      "from_tangent_cos":round(ca,3) if ca is not None else None,
+                      "to_tangent_cos":round(cb,3) if cb is not None else None,
+                      "kind":kind,"attachment":attachment})
+        if kind == "P_I":
+            linked_out.add(a)
+        if kind == "I_E":
+            linked_in.add(b)
+
     def connect(a,b,kind):
         na,nb = nodes[a],nodes[b]
         if na["candidate_id"] == nb["candidate_id"]:
@@ -184,7 +216,7 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision):
         pa,pb = na["point"],nb["point"]
         gap = _distance(pa,pb)
         if gap > max_gap:
-            rejected[kind+"_distance"] += 1
+            reject(kind,"distance",a,nb,gap)
             return
         va,vb = outward.get(a),outward.get(b)
         ca=cb=None
@@ -193,17 +225,9 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision):
             ca = float(np.dot(va,delta)) if va is not None else None
             cb = float(np.dot(vb,-delta)) if vb is not None else None
         if gap > near and (ca is None or cb is None or ca < cos_limit or cb < cos_limit):
-            rejected[kind+"_tangent"] += 1
+            reject(kind,"tangent",a,nb,gap,ca,cb)
             return
-        eid = add_edge(a,b,[pa,pb],"gap",None,"inferred_gap",kind != "I_I")
-        links.append({"edge_id":eid,"from_candidate":na["candidate_id"],
-                      "to_candidate":nb["candidate_id"],"from_node":a,"to_node":b,
-                      "gap_px":round(gap,2),"from_tangent_cos":round(ca,3) if ca is not None else None,
-                      "to_tangent_cos":round(cb,3) if cb is not None else None,"kind":kind})
-        if kind == "P_I":
-            linked_out.add(a)
-        if kind == "I_E":
-            linked_in.add(b)
+        register(a,b,kind,"endpoint_to_endpoint",ca,cb)
 
     for a in terminals["P"]:
         for b in terminals["I"]:
@@ -213,13 +237,94 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision):
             connect(a,b,"I_I")
         for b in terminals["E"]:
             connect(a,b,"I_E")
+
+    # A short branch can end against the middle of a long orange stroke.
+    # Examine every distinct orange edge, not just its endpoints. Insert a
+    # real graph vertex at the attachment before traversing any paths.
+    proposals = defaultdict(list)
+    observed_orange = [e for e in edges.values() if e["role"] == "I"]
+    endpoint_pairs = set()
+    for link in links:
+        a,b = link["from_node"],link["to_node"]
+        endpoint_pairs.add((a,nodes[b]["candidate_id"]))
+        endpoint_pairs.add((b,nodes[a]["candidate_id"]))
+    for role in ROLES:
+        for nid in terminals[role]:
+            node = nodes[nid]
+            origin = np.asarray(node["point"],dtype=float)
+            tangent = outward.get(nid)
+            for edge in observed_orange:
+                cid = edge["candidate_id"]
+                if cid == node["candidate_id"] or (nid,cid) in endpoint_pairs:
+                    continue
+                pts = np.asarray(edge["points"],dtype=float)
+                # Avoid reattaching to the immediate neighbourhood of an
+                # existing endpoint, which would create duplicate tiny loops.
+                if len(pts) < 13:
+                    continue
+                distances = np.linalg.norm(pts-origin,axis=1)
+                idx = int(np.argmin(distances[5:-5]))+5
+                gap = float(distances[idx])
+                kind = {"P":"P_I","I":"I_I","E":"I_E"}[role]
+                target = {"candidate_id":cid,"point":edge["points"][idx]}
+                if gap > interior_gap:
+                    reject(kind,"interior_distance",nid,target,gap)
+                    continue
+                if idx == 5 or idx == len(pts)-6:
+                    # A minimum on the clipped boundary is usually an
+                    # endpoint match, not an interior attachment.
+                    if distances[idx] > min(distances[0],distances[-1]):
+                        continue
+                cosine = (float(np.dot(tangent,(pts[idx]-origin)/gap))
+                          if tangent is not None and gap else None)
+                if gap > near and (cosine is None or cosine < cos_limit):
+                    reject(kind,"interior_tangent",nid,target,gap,cosine)
+                    continue
+                proposals[edge["edge_id"]].append((idx,nid,kind,cosine))
+
+    for eid,attachments in sorted(proposals.items()):
+        edge = edges[eid]
+        a,b = edge["a"],edge["b"]
+        adj[a] = [item for item in adj[a] if item[0] != eid]
+        adj[b] = [item for item in adj[b] if item[0] != eid]
+        edge["superseded"] = True
+        split = {}
+        for idx,_,_,_ in attachments:
+            if idx not in split:
+                node_id = len(nodes)
+                split[idx] = node_id
+                nodes[node_id] = {"node_id":node_id,"point":edge["points"][idx],
+                                  "degree":3,"role":"I","candidate_id":edge["candidate_id"],
+                                  "inferred_attachment":True}
+        prev_idx,prev_node = 0,a
+        for idx,node_id in sorted(split.items()):
+            add_edge(prev_node,node_id,edge["points"][prev_idx:idx+1],"I",edge["candidate_id"])
+            prev_idx,prev_node = idx,node_id
+        add_edge(prev_node,b,edge["points"][prev_idx:],"I",edge["candidate_id"])
+        for idx,nid,kind,cosine in attachments:
+            target = split[idx]
+            if kind == "I_E":
+                register(target,nid,kind,"endpoint_to_interior",None,cosine)
+            else:
+                register(nid,target,kind,"endpoint_to_interior",cosine,None)
+
+    for role in ROLES:
+        APP_LOG.info("[ROUTE_ANALYSIS] revision=%s role=%s endpoints=%s",
+                     revision,role,[{"node":nid,"candidate":nodes[nid]["candidate_id"],
+                                     "point":nodes[nid]["point"],
+                                     "outward":outward[nid].round(3).tolist()
+                                     if outward.get(nid) is not None else None}
+                                    for nid in terminals[role]])
+    for key,samples in sorted(rejected_samples.items()):
+        APP_LOG.info("[ROUTE_ANALYSIS] revision=%s rejected_kind=%s count=%s closest=%s",
+                     revision,key,rejected[key],samples[:5])
     APP_LOG.info("[ROUTE_ANALYSIS] revision=%s graph_nodes=%d edges=%d terminals=%s links=%d rejected=%s rules=%s",
                  revision,len(nodes),len(edges),{k:len(terminals[k]) for k in ROLES},
                  len(links),dict(rejected),rules)
     for link in links:
         APP_LOG.info("[ROUTE_ANALYSIS] revision=%s link=%s",revision,link)
 
-    all_routes,approach_results = [],[]
+    all_routes,all_incomplete,approach_results = [],[],[]
     for group in approach.get("groups",[]):
         pid = group["candidate_id"]
         own = members.get(pid,[])
@@ -229,12 +334,14 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision):
             starts = [min(starts,key=lambda nid:_distance(nodes[nid]["point"],point))]
         if not starts:
             starts = ends or own[:1]
-        routes,signatures = [],set()
+        routes,incomplete,signatures = [],[],set()
+        incomplete_count = 0
         states = 0
         stack = [(nid,(),frozenset((nid,)),()) for nid in reversed(starts)]
         truncated = False
 
         def save(nid,trail,why,flags):
+            nonlocal incomplete_count
             parts = []
             ids = {role:[] for role in ROLES}
             for eid,rev in trail:
@@ -242,7 +349,7 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision):
                 role,cid = edge["role"],edge["candidate_id"]
                 coords = edge["points"][::-1] if rev else edge["points"]
                 parts.append({"role":role,"candidate_id":cid,"kind":edge["kind"],
-                              "edge_id":eid,"points":coords})
+                              "edge_id":eid,"points":coords,"width_px":widths.get(cid,8.0)})
                 if role in ids and cid not in ids[role]:
                     ids[role].append(cid)
             signature = tuple(trail) if trail else ("isolated",nid)
@@ -252,11 +359,17 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision):
             terminal = nodes[nid]
             complete = (why == "exit_endpoint" and bool(ids["P"]) and
                         bool(ids["I"]) and bool(ids["E"]))
-            routes.append({"approach_id":pid,"intersection_ids":ids["I"],
+            entry = {"approach_id":pid,"intersection_ids":ids["I"],
                            "exit_ids":ids["E"],"status":"connected_candidate" if complete else "incomplete",
                            "reason":why,"review_flags":sorted(set(flags)),
                            "parts":parts,"end_point":terminal["point"],
-                           "start_point":parts[0]["points"][0] if parts else terminal["point"]})
+                           "start_point":parts[0]["points"][0] if parts else terminal["point"]}
+            if complete:
+                routes.append(entry)
+            else:
+                incomplete_count += 1
+                if len(incomplete) < max_routes:
+                    incomplete.append(entry)
 
         while stack:
             if states >= max_states or len(routes) >= max_routes:
@@ -269,7 +382,8 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision):
                 flags = (*flags,"junction_or_crossing_review")
             if len(starts) > 1:
                 flags = (*flags,"multiple_start_endpoints")
-            if node["role"] == "E" and node["degree"] <= 1 and nid not in linked_in:
+            if (node["role"] == "E" and node["degree"] <= 1 and trail
+                    and edges[trail[-1][0]]["role"] == "E"):
                 save(nid,trail,"exit_endpoint",flags)
                 continue
             possible = [(eid,other,rev) for eid,other,rev in adj[nid] if other not in visited]
@@ -288,22 +402,30 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision):
             APP_LOG.info("[ROUTE_ANALYSIS] revision=%s route=%s status=%s P=%s I=%s E=%s reason=%s flags=%s",
                          revision,r["route_id"],r["status"],pid,r["intersection_ids"],
                          r["exit_ids"],r["reason"],r["review_flags"])
-        count = sum(r["status"]=="connected_candidate" for r in routes)
+        count = len(routes)
+        for i,r in enumerate(incomplete,1):
+            r["route_id"] = f"{pid}-Q{i}"
+            APP_LOG.info("[ROUTE_ANALYSIS] revision=%s incomplete=%s end=%s I=%s E=%s reason=%s flags=%s",
+                         revision,r["route_id"],r["end_point"],r["intersection_ids"],r["exit_ids"],r["reason"],r["review_flags"])
+        all_incomplete.extend(incomplete)
         approach_results.append({"approach_id":pid,"start_nodes":starts,
                                  "route_count":len(routes),"connected_count":count,
-                                 "incomplete_count":len(routes)-count,"states":states,
+                                 "incomplete_count":incomplete_count,"incomplete_retained":len(incomplete),"states":states,
                                  "search_truncated":truncated,
                                  "status":"search_truncated" if truncated else "candidate" if routes else "no_centerline"})
         all_routes.extend(routes)
         APP_LOG.info("[ROUTE_ANALYSIS] revision=%s approach_summary=%s",revision,approach_results[-1])
     APP_LOG.info("[ROUTE_ANALYSIS] revision=%s geometry_issues=%s",revision,issues)
-    return {"method":"skeleton_all_simple_paths_v1","rules":rules,
+    return {"method":"skeleton_all_simple_paths_v2_interior_links","rules":rules,
             "status":"candidate_needs_review" if all_routes else "insufficient_evidence",
             "route_count":len(all_routes),
             "connected_count":sum(r["status"]=="connected_candidate" for r in all_routes),
             "search_truncated":any(a["search_truncated"] for a in approach_results),
             "approaches":approach_results,"routes":all_routes,"links":links,
-            "graph":{"nodes":list(nodes.values()),"edges":list(edges.values())},
-            "rejected_link_counts":dict(rejected),"geometry_issues":issues,
-            "limitations":["2d_crossings_not_proven_connections","endpoint_only_gap_links",
+            "incomplete_routes":all_incomplete,
+            "incomplete_count":sum(a["incomplete_count"] for a in approach_results),
+            "graph":{"nodes":list(nodes.values()),"edges":[e for e in edges.values() if not e.get("superseded")]},
+            "rejected_link_counts":dict(rejected),"rejected_link_samples":dict(rejected_samples),
+            "geometry_issues":issues,
+            "limitations":["2d_crossings_not_proven_connections","interior_links_are_hypotheses",
                            "existing_p_i_e_candidate_roi_limits","same_color_p_e_fragments_not_bridged"]}

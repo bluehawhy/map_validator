@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from PyQt6.QtCore import QPointF, Qt
-from PyQt6.QtGui import QBrush, QColor, QPainterPath, QPen, QPolygonF
+from PyQt6.QtGui import QBrush, QColor, QPainterPath, QPainterPathStroker, QPen, QPolygonF
 from PyQt6.QtWidgets import (
     QAbstractItemView, QCheckBox, QHBoxLayout, QLabel, QPushButton, QSlider,
     QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
@@ -45,7 +45,7 @@ class EvidenceLayers(QWidget):
         layout.addWidget(self.opacity)
 
         candidates = analysis.get("overlay_candidates")
-        if not isinstance(candidates, list):
+        if not isinstance(candidates, list) or "routes" in analysis:
             candidates = build_overlay_candidates(analysis)
         categories = {}
         subgroups = {}
@@ -71,7 +71,8 @@ class EvidenceLayers(QWidget):
             item = QTreeWidgetItem(root, [candidate["label"]])
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             item.setCheckState(0, Qt.CheckState.Unchecked)
-            item.setForeground(0, QBrush(QColor(candidate["color"])))
+            if candidate.get("type") != "route":
+                item.setForeground(0, QBrush(QColor(candidate["color"])))
             metadata = candidate.get("metadata", {})
             details = []
             for key, title in (("length_px", "길이(px)"), ("angle_deg", "기울기(°)"),
@@ -90,9 +91,9 @@ class EvidenceLayers(QWidget):
             root.setExpanded(True)
         for category, root in categories.items():
             count = (sum(root.child(i).childCount() for i in range(root.childCount()))
-                     if category == "경로선" else root.childCount())
+                     if category in ("경로선","미완성 경로") else root.childCount())
             root.setText(0, f"{category} ({count})")
-            root.setExpanded(not category.startswith("원시 선분") and root.childCount() <= 12)
+            root.setExpanded(category != "미완성 경로" and not category.startswith("원시 선분") and root.childCount() <= 12)
         if not candidates:
             layout.addWidget(QLabel("표시할 후보 데이터가 없습니다."))
         self.tree.itemChanged.connect(lambda *_: self._refresh())
@@ -110,6 +111,21 @@ class EvidenceLayers(QWidget):
         children = []
         anchor = candidate.get("point")
         route_parts = candidate.get("route_parts")
+        if route_parts is not None:
+            color = QColor("#ffd700")
+            pen.setColor(color)
+            # Combine consecutive centreline pieces of the same width/type
+            # so internal graph vertices do not create artificial end caps.
+            merged = []
+            for part in route_parts:
+                if (merged and part["points"] and merged[-1]["points"]
+                        and part.get("kind") == merged[-1].get("kind")
+                        and part.get("candidate_id") == merged[-1].get("candidate_id")
+                        and merged[-1]["points"][-1] == part["points"][0]):
+                    merged[-1]["points"].extend(part["points"][1:])
+                else:
+                    merged.append({**part,"points":list(part["points"])})
+            route_parts = merged
         path_specs = (route_parts if route_parts is not None else
                       [{"points": path} for path in candidate.get("paths", [])])
         for spec in path_specs:
@@ -122,11 +138,16 @@ class EvidenceLayers(QWidget):
                 shape.lineTo(point)
             path_pen = QPen(pen)
             if route_parts is not None:
-                path_pen.setColor(QColor({"P":"#79abff","I":"#ff8000","E":"#0080ff",
-                                         "gap":"#ffffff"}.get(spec.get("role"),"#ffffff")))
-                path_pen.setWidthF(4.0)
+                path_pen.setColor(QColor("#ffd700"))
+                path_pen.setWidthF(1.8)
                 if spec.get("kind") == "inferred_gap":
                     path_pen.setStyle(Qt.PenStyle.DashLine)
+                # Only the outline is painted. The original RGB route remains visible.
+                stroker = QPainterPathStroker()
+                stroker.setWidth(max(3.0,float(spec.get("width_px") or 8.0)+2.0))
+                stroker.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+                stroker.setCapStyle(Qt.PenCapStyle.FlatCap)
+                shape = stroker.createStroke(shape)
             children.append(self.scene.addPath(shape, path_pen))
             if anchor is None:
                 anchor = path[0]

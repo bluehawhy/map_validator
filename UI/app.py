@@ -1037,8 +1037,10 @@ class MainWindow(QMainWindow):
             intersection_groups = result.get("checks", {}).get("intersection_paths", {}).get("groups", [])
             exit_groups = result.get("checks", {}).get("exit_paths", {}).get("groups", [])
             width_unknown_groups = result.get("checks", {}).get("width_undetermined_paths", {}).get("groups", [])
-            routes = result.get("routes", [])
             route_info = result.get("route_analysis", {})
+            stored_routes = result.get("routes", [])
+            routes = [r for r in stored_routes if r.get("status") == "connected_candidate"]
+            incomplete_routes = route_info.get("incomplete_routes", [r for r in stored_routes if r.get("status") != "connected_candidate"])
             arrow_candidates = result.get("checks", {}).get("road_arrows", {})
             arrow_items = arrow_candidates.get("candidates", [])
             original_white = result.get("checks", {}).get("white_marking_candidates_raw")
@@ -1082,7 +1084,7 @@ class MainWindow(QMainWindow):
                 f"· 유도선 U {len(guide_groups)}개 · 진입 경로 P {len(path_groups)}개 "
                 f"· 교차로 경로 I {len(intersection_groups)}개 · 진출 경로 E {len(exit_groups)}개 "
                 f"· 굵기 보류 Q {len(width_unknown_groups)}개 "
-                f"· 경로선 {len(routes)}개 (연결 {route_info.get('connected_count', 0)}개) "
+                f"· 경로선 {len(routes)}개 · 미완성 {route_info.get('incomplete_count', len(incomplete_routes))}개 "
                 f"· {white_status} · 사람 검수 필요"
             )
             details = [
@@ -1265,10 +1267,10 @@ class MainWindow(QMainWindow):
                         f"원본 후보 {group.get('source_candidate_id', group['candidate_id'])}"
                     )
             details.append("── 진입 기준 전체 경로선 ──")
-            details.append(f"연결 후보 {route_info.get('connected_count', 0)}개 / 전체 {len(routes)}개")
+            details.append(f"완성 연결 후보 {len(routes)}개 / 미완성 {route_info.get('incomplete_count', len(incomplete_routes))}개")
             if route_info.get("search_truncated"):
                 details.append("※ 탐색 안전 한도 도달: 일부 경로 미탐색")
-            for route in routes:
+            for route in routes + incomplete_routes:
                 details.append(
                     f"  {route['route_id']}: {route['approach_id']} → "
                     f"{', '.join(route['intersection_ids']) or '?'} → "

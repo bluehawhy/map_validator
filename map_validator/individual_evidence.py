@@ -105,15 +105,24 @@ def build_overlay_candidates(record: dict) -> list[dict]:
                 source=group)
 
         if key == "exit_paths":
-            for route in record.get("routes", []):
-                label = route["route_id"]
-                parts = route.get("parts", [])
-                add("경로선", label, "#ffffff", paths=[p["points"] for p in parts],
-                    point=route.get("start_point"), source={
-                        k:v for k,v in route.items() if k != "parts"
-                    }, kind="route")
-                items[-1]["route_parts"] = parts
-                items[-1]["parent_label"] = route["approach_id"]
+            route_info = record.get("route_analysis", {})
+            routes = record.get("routes", [])
+            complete = [r for r in routes if r.get("status") == "connected_candidate"]
+            incomplete = route_info.get("incomplete_routes")
+            if incomplete is None:
+                incomplete = [r for r in routes if r.get("status") != "connected_candidate"]
+            for category, candidates in (("경로선",complete),("미완성 경로",incomplete)):
+                for route in candidates:
+                    label = route["route_id"]
+                    parts = route.get("parts", [])
+                    add(category, label, "#ffd700", paths=[p["points"] for p in parts],
+                        point=route.get("start_point"), source={
+                            k:v for k,v in route.items() if k != "parts"
+                        }, kind="route")
+                    if not parts and route.get("start_point") is None:
+                        continue
+                    items[-1]["route_parts"] = parts
+                    items[-1]["parent_label"] = route["approach_id"]
 
     for candidate in (checks.get("road_arrows") or {}).get("candidates", []):
         label = candidate.get("candidate_id")
