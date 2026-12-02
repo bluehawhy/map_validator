@@ -61,7 +61,6 @@ def local_stop_line_candidates(
             lines.append({"endpoints": endpoints, "length_px": round(distance, 1)})
     lines.sort(key=lambda line: line["length_px"], reverse=True)
     total_segments = len(lines)
-    lines = lines[:24]
     # The geometry grouping is shared with future lane/centre-line detectors.
     # S# denotes raw Hough fragments; G# denotes geometrically aligned groups.
     for index, line in enumerate(lines, 1):
@@ -81,38 +80,9 @@ def local_stop_line_candidates(
     for line in lines:
         line["group_id"] = member_groups[line["candidate_id"]]
 
-    # Show the evidence for every detected Hough segment, not just a count.
-    # S1..SN match the serialized list and the UI's details panel.
+    # Review only fitted groups; raw S fragments remain in the JSON and
+    # can be drawn on the separate debug overlay.
     occupied_labels: list[tuple[int, int, int, int]] = []
-    for index, line in enumerate(lines, start=1):
-        a, b = line["endpoints"]
-        cv2.line(overlay, tuple(a), tuple(b), (0, 255, 255), 3, cv2.LINE_AA)
-        for endpoint in (a, b):
-            cv2.circle(overlay, tuple(endpoint), 4, (0, 110, 255), -1, cv2.LINE_AA)
-
-        label = line["candidate_id"]
-        font = cv2.FONT_HERSHEY_SIMPLEX
-        scale, thickness = .65, 2
-        (tw, th), baseline = cv2.getTextSize(label, font, scale, thickness)
-        mid_x = round((a[0] + b[0]) / 2)
-        mid_y = round((a[1] + b[1]) / 2)
-        for dx, dy in ((8, -10), (-tw - 8, -10), (8, 24), (-tw - 8, 24), (8, -32)):
-            tx = max(2, min(mid_x + dx, w - tw - 7))
-            ty = max(th + 5, min(mid_y + dy, h - baseline - 5))
-            box = (tx - 3, ty - th - 3, tx + tw + 3, ty + baseline + 3)
-            if not any(not (
-                box[2] < prev[0] or box[0] > prev[2]
-                or box[3] < prev[1] or box[1] > prev[3]
-            ) for prev in occupied_labels):
-                break
-        occupied_labels.append(box)
-        cv2.rectangle(overlay, (box[0], box[1]), (box[2], box[3]), (20, 20, 20), -1)
-        cv2.rectangle(overlay, (box[0], box[1]), (box[2], box[3]), (0, 255, 255), 1)
-        cv2.putText(overlay, label, (tx, ty), font, scale, (255, 255, 255),
-                    thickness, cv2.LINE_AA)
-
-    # Draw each fitted group line in magenta, with a separate green G# tag.
-    # The S# labels remain visible for inspecting merges / false positives.
     for group in groups:
         first, last = group["endpoints"]
         a = tuple(round(value) for value in first)
@@ -124,7 +94,7 @@ def local_stop_line_candidates(
         font = cv2.FONT_HERSHEY_SIMPLEX
         scale, thickness = .7, 2
         (tw, th), baseline = cv2.getTextSize(label, font, scale, thickness)
-        # Keep G# labels clear of the S# labels already placed on the image.
+        # Keep group labels clear of previously placed group labels.
         for dx, dy in ((12, -28), (-tw - 12, -28), (12, 40),
                        (-tw - 12, 40), (20, -55), (-tw - 20, 65)):
             x = max(4, min(center_x + dx, w - tw - 6))
@@ -163,8 +133,10 @@ def local_stop_line_candidates(
             "red_line_detection":False,
         },
         "total_segments": total_segments,
-        "shown_segments": len(lines),
-        "omitted_segments": max(0, total_segments - len(lines)),
+        "shown_segments": 0,
+        "shown_groups": len(groups),
+        "retained_segments": len(lines),
+        "omitted_segments": 0,
         "line_candidates": lines,
         "line_groups": groups,
         "group_count": len(groups),
