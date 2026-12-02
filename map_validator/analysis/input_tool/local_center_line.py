@@ -127,7 +127,7 @@ def _detect_axis_line_candidates(
 
     # Paint group-level representative points, not one marker per Hough
     # fragment; show a limited number to keep the stop-line overlay legible.
-    shown = groups[:24]
+    shown = groups  # Every merged candidate is selectable in the evidence viewer.
     # BGR colours: yellow centre marker (blue/orange), white-lane marker (violet).
     line_color = (205, 75, 245) if lane else (255, 165, 0)
     point_color = (205, 75, 245) if lane else (255, 190, 0)

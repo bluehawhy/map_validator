@@ -31,6 +31,7 @@ from .analysis.input_tool.local_road_arrow import (
 )
 from .analysis.input_tool.red_marker import find_red_marker
 from .individual_capture_index import list_individual_capture_files
+from .individual_evidence import build_overlay_candidates
 from .stage_types import validate_case_id
 
 MANIFEST = "individual_capture.json"
@@ -136,9 +137,6 @@ def capture_and_analyze(
             _write_json(manifest_path, manifest)
 
     raw_path = target_dir / f"input_tool_r{revision:03d}.png"
-    overlay_path = target_dir / f"input_tool_r{revision:03d}_overlay.png"
-    focus_path = target_dir / f"input_tool_r{revision:03d}_focus.png"
-    debug_path = target_dir / f"input_tool_r{revision:03d}_debug.png"
     if existing_revision is None:
         ok, encoded_frame = cv2.imencode(".png", input_tool_image)
         if not ok:
@@ -338,68 +336,6 @@ def capture_and_analyze(
         white_markings.get("roi"),
         white_markings.get("classification_status"),
     )
-    ok, encoded_overlay = cv2.imencode(".png", overlay)
-    if not ok:
-        raise RuntimeError("분석 근거 이미지 PNG 인코딩에 실패했습니다.")
-    overlay_temp = overlay_path.with_suffix(".png.tmp")
-    try:
-        with overlay_temp.open("xb") as stream:
-            stream.write(encoded_overlay.tobytes())
-        os.replace(overlay_temp, overlay_path)
-    finally:
-        overlay_temp.unlink(missing_ok=True)
-
-    # Separate debug evidence retains raw Hough fragments and their IDs.
-    debug = overlay.copy()
-    for finding, color in ((stop_line, (0, 255, 255)),
-                           (center_line, (255, 190, 0)),
-                           (white_markings, (205, 75, 245))):
-        for segment in finding.get("line_candidates", []):
-            a, b = segment["endpoints"]
-            pa, pb = tuple(round(v) for v in a), tuple(round(v) for v in b)
-            cv2.line(debug, pa, pb, color, 1, cv2.LINE_AA)
-            px, py = round((a[0] + b[0]) / 2), round((a[1] + b[1]) / 2)
-            label = segment["candidate_id"]
-            (tw, th), baseline = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, .37, 1)
-            tx = max(2, min(px + 4, debug.shape[1] - tw - 3))
-            ty = max(th + 2, min(py - 3, debug.shape[0] - baseline - 2))
-            cv2.putText(debug, label, (tx, ty), cv2.FONT_HERSHEY_SIMPLEX,
-                        .37, color, 1, cv2.LINE_AA)
-    ok, encoded_debug = cv2.imencode(".png", debug)
-    if not ok:
-        raise RuntimeError("원시 선분 디버그 이미지 PNG 인코딩에 실패했습니다.")
-    debug_temp = debug_path.with_suffix(".png.tmp")
-    try:
-        with debug_temp.open("xb") as stream:
-            stream.write(encoded_debug.tobytes())
-        os.replace(debug_temp, debug_path)
-    finally:
-        debug_temp.unlink(missing_ok=True)
-
-    # A magnified ROI preview shows the final group candidates in the UI,
-    # while the original and full-size overlay remain immutable.
-    roi = scan_bounds
-    if roi and len(roi) == 4:
-        left, top, right, bottom = [int(value) for value in roi]
-        padding = 20
-        left = max(0, left - padding)
-        top = max(0, top - padding)
-        right = min(overlay.shape[1], right + padding)
-        bottom = min(overlay.shape[0], bottom + padding)
-        focus = overlay[top:bottom, left:right]
-    else:
-        focus = overlay
-    ok, encoded_focus = cv2.imencode(".png", focus)
-    if not ok:
-        raise RuntimeError("정지선 후보 미리보기 PNG 인코딩에 실패했습니다.")
-    focus_temp = focus_path.with_suffix(".png.tmp")
-    try:
-        with focus_temp.open("xb") as stream:
-            stream.write(encoded_focus.tobytes())
-        os.replace(focus_temp, focus_path)
-    finally:
-        focus_temp.unlink(missing_ok=True)
-
     now = datetime.now(timezone.utc).isoformat()
     record = {
         "schema_version": 1, "case_id": case_id, "revision": revision,
@@ -408,9 +344,6 @@ def capture_and_analyze(
         "captured_at_utc": captured_at, "analyzed_at_utc": now,
         "source": "input_tool_manual_wgc",
         "input_tool_image": raw_path.relative_to(folder).as_posix(),
-        "input_tool_overlay": overlay_path.relative_to(folder).as_posix(),
-        "input_tool_focus": focus_path.relative_to(folder).as_posix(),
-        "input_tool_debug": debug_path.relative_to(folder).as_posix(),
         "red_marker": marker,
         "location": {
             "reference": "input_tool_current_position_red_marker",
@@ -489,6 +422,7 @@ def capture_and_analyze(
             "추정하지 않습니다. 정지선 S/G·중앙선 C·유도선 U·진입 경로 P·노면화살표 A·흰선 W 후보는 사람 검수가 필요합니다."
         ),
     }
+    record["overlay_candidates"] = build_overlay_candidates(record)
     history_path = folder / f"individual_analysis_r{revision:03d}.json"
     _write_json(history_path, record)
     _write_json(folder / "individual_analysis.json", record)
@@ -499,10 +433,10 @@ def capture_and_analyze(
             break
     _write_json(manifest_path, manifest)
     APP_LOG.info(
-        "[개별촬영][위치진단] 완료 촬영버전=%d 원본=%s 근거오버레이=%s "
-        "보고서=%s 상태=%s 후보이미지=%s",
-        revision, raw_path.name, overlay_path.name, history_path.name,
-        marker["status"], focus_path.name,
+        "[개별촬영][위치진단] 완료 촬영버전=%d 원본=%s 보고서=%s "
+        "상태=%s 선택형 오버레이=%d개",
+        revision, raw_path.name, history_path.name,
+        marker["status"], len(record["overlay_candidates"]),
     )
     return {
         "kind": "individual_analysis", "folder": str(folder), "case_id": case_id,

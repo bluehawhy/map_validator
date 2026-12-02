@@ -4,6 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from map_validator.individual_capture_index import list_individual_capture_files
+from .evidence_layers import EvidenceLayers
 
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QPainter, QPixmap
@@ -20,6 +21,7 @@ class ZoomEvidenceView(QGraphicsView):
         super().__init__(parent)
         scene = QGraphicsScene(self)
         scene.addPixmap(pixmap)
+        scene.setSceneRect(0, 0, pixmap.width(), pixmap.height())
         self.setScene(scene)
         self._zoom = 1.0
         self.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
@@ -101,7 +103,7 @@ class IndividualReviewControls(QWidget):
         self.overlay_button.setEnabled(False)
         layout.addWidget(self.overlay_button)
         self._overlay_path: Path | None = None
-        self._debug_path: Path | None = None
+        self._analysis: dict | None = None
         self.overlay_button.clicked.connect(self._open_current_evidence)
         layout.addStretch(1)
         self._root = Path(".")
@@ -158,9 +160,9 @@ class IndividualReviewControls(QWidget):
         self.analyze_button.setEnabled(selection is not None)
         self.selection_changed.emit(selection)
 
-    def set_overlay(self, path: Path | None, *, debug_path: Path | None = None) -> None:
+    def set_overlay(self, path: Path | None, *, analysis: dict | None = None) -> None:
         self._overlay_path = path
-        self._debug_path = debug_path
+        self._analysis = analysis
         self.overlay_button.setEnabled(path is not None and path.is_file())
 
     def _open_current_evidence(self) -> None:
@@ -175,24 +177,19 @@ class IndividualReviewControls(QWidget):
             return
         dialog = QDialog(self)
         dialog.setWindowTitle(f"근거 이미지 · {path.name}")
-        dialog.resize(1050, 750)
+        dialog.resize(1300, 780)
         dialog_layout = QVBoxLayout(dialog)
         hint = QLabel("Ctrl + 마우스 휠: 확대/축소  |  휠: 스크롤  |  드래그: 이동")
         dialog_layout.addWidget(hint)
         viewer = ZoomEvidenceView(pixmap, dialog)
-        dialog_layout.addWidget(viewer, 1)
-        if path == self._overlay_path and self._debug_path is not None and self._debug_path.is_file():
-            toggle = QPushButton("원시 선분 보기 (디버그)")
-            toggle.setCheckable(True)
-            def switch_evidence(checked: bool) -> None:
-                source = self._debug_path if checked else path
-                candidate = QPixmap(str(source))
-                if not candidate.isNull():
-                    viewer.scene().clear()
-                    viewer.scene().addPixmap(candidate)
-                    toggle.setText("병합 후보 보기" if checked else "원시 선분 보기 (디버그)")
-            toggle.toggled.connect(switch_evidence)
-            dialog_layout.addWidget(toggle)
+        content = QHBoxLayout()
+        content.addWidget(viewer, 1)
+        if path == self._overlay_path and self._analysis is not None:
+            layers = EvidenceLayers(viewer, self._analysis, dialog)
+            layers.setMinimumWidth(250)
+            layers.setMaximumWidth(340)
+            content.addWidget(layers)
+        dialog_layout.addLayout(content, 1)
         close = QPushButton("닫기")
         close.clicked.connect(dialog.accept)
         dialog_layout.addWidget(close)

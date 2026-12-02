@@ -1019,16 +1019,10 @@ class MainWindow(QMainWindow):
         elif kind == "individual_analysis":
             self.capture_tabs.setCurrentIndex(1)
             self._individual_overlay_path = (
-                Path(result["folder"]) / result["input_tool_overlay"]
+                Path(result["folder"]) / result["input_tool_image"]
             )
-            debug_name = result.get("input_tool_debug")
             self.individual_controls.set_overlay(
-                self._individual_overlay_path,
-                debug_path=Path(result["folder"]) / debug_name if debug_name else None,
-            )
-            focus_path = (
-                Path(result["folder"])
-                / result.get("input_tool_focus", result["input_tool_overlay"])
+                self._individual_overlay_path, analysis=result,
             )
             # Full-resolution evidence opens in a popup instead of an inline preview.
             marker = result.get("red_marker", {})
@@ -1347,10 +1341,9 @@ class MainWindow(QMainWindow):
                 "※ 노란 선/포인트는 중앙선 검수용 후보이며 실제 중앙선 2개·4개를 확정하지 않습니다.",
                 "※ U#/P#는 지정 RGB의 연결 집합 후보입니다. 실제 유도선·진입 경로로 확정하지 않습니다.",
                 f"원본: {result['input_tool_image']}",
-                f"근거: {result['input_tool_overlay']}",
-                f"후보 미리보기: {result.get('input_tool_focus', '없음')}",
-                f"원시 선분 디버그: {result.get('input_tool_debug', '없음')}",
-                f"보고서: individual_analysis.json",
+                "근거: 원본 + 선택형 후보 오버레이",
+                "원시 선분: 근거 이미지의 디버그 그룹에서 선택",
+                f"보고서: individual_analysis_r{int(result['revision']):03d}.json",
             ])
             self.individual_details.setPlainText("\n".join(details))
             self.individual_details.verticalScrollBar().setValue(0)

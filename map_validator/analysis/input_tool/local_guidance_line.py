@@ -171,10 +171,14 @@ def _connected_groups(
     for i, item in enumerate(candidates, 1):
         item["candidate_id"] = f"{identifier}{i}"
         item["group_id"] = item["candidate_id"]  # old UI/JSON key compatibility
-        _paint_candidate(
-            overlay, item, item.pop("_contours"),
-            item.pop("_origin"), stroke,
-        )
+        contours = item.pop("_contours")
+        origin = item.pop("_origin")
+        # Keep the exact connected-component outline in original image pixels.
+        offset = np.array(origin, dtype=np.int32)
+        item["contours"] = [
+            (contour.reshape(-1, 2) + offset).tolist() for contour in contours
+        ]
+        _paint_candidate(overlay, item, contours, origin, stroke)
     return {
         "value": None, "confidence": None,
         "method": "exact_rgb_connected_blue_v2",
