@@ -15,6 +15,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 LOG_DIR = ROOT / "logs"
+TRACE = 5
+logging.addLevelName(TRACE, "TRACE")
+LOG_LEVELS = {"TRACE": TRACE, "DEBUG": logging.DEBUG, "INFO": logging.INFO,
+              "WARNING": logging.WARNING, "ERROR": logging.ERROR,
+              "CRITICAL": logging.CRITICAL}
 
 
 def _open_session_log() -> tuple[Path, logging.FileHandler]:
@@ -58,6 +63,8 @@ class AppLogFormatter(logging.Formatter):
 
 def log_exception_at_source(logger: logging.Logger, context: str, exc: BaseException) -> None:
     """Use the traceback's actual failing file and line, not the UI catch block."""
+    if not logger.isEnabledFor(logging.ERROR):
+        return
     frames = traceback.extract_tb(exc.__traceback__)
     if frames:
         frame = frames[-1]
@@ -83,21 +90,25 @@ def configure_app_logging() -> logging.Logger:
     if getattr(logger, "_map_validator_configured", False):
         return logger
 
-    # Development defaults to detailed diagnostics. For release, set
-    # MAP_VALIDATOR_LOG_LEVEL=INFO (or WARNING) without removing debug code.
-    level = os.environ.get("MAP_VALIDATOR_LOG_LEVEL", "DEBUG").strip().upper()
-    if level not in {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}:
-        level = "DEBUG"
-    logger.setLevel(getattr(logging, level))
+    # Source development keeps full trace evidence. Frozen distributions are
+    # quiet by default; non-frozen release launchers must explicitly use INFO.
+    default_level = "INFO" if getattr(sys, "frozen", False) else "TRACE"
+    requested = os.environ.get("MAP_VALIDATOR_LOG_LEVEL", default_level).strip().upper()
+    level = requested if requested in LOG_LEVELS else "INFO"
+    threshold = LOG_LEVELS[level]
+    logger.setLevel(threshold)
     logger.propagate = False
     formatter = AppLogFormatter()
     LOG_DIR.mkdir(parents=True, exist_ok=True)
 
     log_file, file_handler = _open_session_log()
+    file_handler.setLevel(threshold)
     file_handler.setFormatter(formatter)
     logger.addHandler(file_handler)
 
     console_handler = logging.StreamHandler(sys.stderr)
+    # Very large per-candidate TRACE records belong in the session file only.
+    console_handler.setLevel(max(threshold, logging.DEBUG))
     console_handler.setFormatter(formatter)
     logger.addHandler(console_handler)
 
@@ -107,6 +118,8 @@ def configure_app_logging() -> logging.Logger:
         if file is not None:
             # Respect callers that explicitly redirect their warning output.
             return original_showwarning(message, category, filename, lineno, file, line)
+        if not logger.isEnabledFor(logging.WARNING):
+            return
         record = logger.makeRecord(
             "map_validator.warnings",
             logging.WARNING,
@@ -120,5 +133,7 @@ def configure_app_logging() -> logging.Logger:
 
     warnings.showwarning = show_warning
     logger._map_validator_configured = True
-    logger.info("앱 로그 초기화 완료 (파일: %s)", log_file.name)
+    if requested not in LOG_LEVELS:
+        logger.warning("지원하지 않는 로그 레벨 %r · INFO 적용", requested)
+    logger.info("앱 로그 초기화 완료 (파일: %s, 레벨: %s)", log_file.name, level)
     return logger

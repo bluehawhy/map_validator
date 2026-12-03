@@ -124,7 +124,7 @@ def capture_window_wgc(
                 f"region={region}, window={width}x{height}"
             )
         image = image[top:top + crop_height, left:left + crop_width].copy()
-    APP_LOG.info(
+    APP_LOG.debug(
         "WGC 비활성 창 캡처 성공: HWND=0x%X, 크기=%dx%d",
         hwnd, image.shape[1], image.shape[0],
     )

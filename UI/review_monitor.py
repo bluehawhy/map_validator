@@ -151,9 +151,9 @@ class ReviewSelectionMonitor(QThread):
                         continue
                     read_started = time.monotonic()
                     if manual:
-                        APP_LOG.info("검수 ID 수동 조회 시작")
+                        APP_LOG.debug("검수 ID 수동 조회 시작")
                     else:
-                        APP_LOG.info(
+                        APP_LOG.debug(
                             "선택 조회 시작 · 클릭 후 %.0fms",
                             (read_started - click_at) * 1000,
                         )
@@ -161,11 +161,11 @@ class ReviewSelectionMonitor(QThread):
                     try:
                         selected = read_selected_intersection_id(
                             self.review_title,
-                            diagnostic=lambda message: APP_LOG.info("선택 조회 · %s", message),
+                            diagnostic=lambda message: APP_LOG.debug("선택 조회 · %s", message),
                         )
                         if not self.is_latest(generation):
                             outcome = "이전 클릭 결과 폐기"
-                            APP_LOG.info(
+                            APP_LOG.debug(
                                 "선택 조회 지연 결과 무시: 세대=%d, 새 클릭 우선",
                                 generation,
                             )
@@ -179,7 +179,10 @@ class ReviewSelectionMonitor(QThread):
                                 self.selection_changed.emit(selected, generation)
                     except Exception as exc:
                         # The selection or window may disappear during a read.
-                        APP_LOG.warning("선택 조회 실패 · %s: %s", type(exc).__name__, exc)
+                        # Automatic clicks may race with focus/selection changes.
+                        # Explicit manual read failures are user-visible warnings.
+                        APP_LOG.log(logging.WARNING if manual else logging.DEBUG,
+                                    "선택 조회 실패 · %s: %s", type(exc).__name__, exc)
                     finally:
                         finished = time.monotonic()
                         if manual:
@@ -188,7 +191,7 @@ class ReviewSelectionMonitor(QThread):
                                 outcome, (finished - read_started) * 1000,
                             )
                         else:
-                            APP_LOG.info(
+                            APP_LOG.debug(
                                 "선택 조회 종료 · 결과 %s · 조회 %.0fms · 클릭 후 %.0fms",
                                 outcome, (finished - read_started) * 1000,
                                 (finished - click_at) * 1000,
@@ -309,14 +312,14 @@ class ReviewSelectionMonitor(QThread):
                 )
                 if not mouse_handle:
                     raise OSError(ctypes.get_last_error(), "마우스 후크 등록 실패")
-                APP_LOG.info("교차로 검수창 활성 · 마우스 후크 등록")
+                APP_LOG.debug("교차로 검수창 활성 · 마우스 후크 등록")
                 # The activating click may precede hook registration.
                 self._schedule_read()
             elif not matches and mouse_handle is not None:
                 if not user32.UnhookWindowsHookEx(mouse_handle):
                     raise OSError(ctypes.get_last_error(), "마우스 후크 해제 실패")
                 mouse_handle = None
-                APP_LOG.info("교차로 검수창 비활성 · 마우스 후크 해제 완료")
+                APP_LOG.debug("교차로 검수창 비활성 · 마우스 후크 해제 완료")
 
         def on_foreground(event_hook, event, hwnd, object_id, child_id, thread_id, event_time):
             try:
@@ -348,7 +351,7 @@ class ReviewSelectionMonitor(QThread):
         finally:
             if mouse_handle is not None:
                 if user32.UnhookWindowsHookEx(mouse_handle):
-                    APP_LOG.info("검수 ID 마우스 후크 해제 완료")
+                    APP_LOG.debug("검수 ID 마우스 후크 해제 완료")
                 else:
                     APP_LOG.error("검수 ID 마우스 후크 해제 실패 · 오류 코드 %s", ctypes.get_last_error())
             if not user32.UnhookWinEvent(event_handle):

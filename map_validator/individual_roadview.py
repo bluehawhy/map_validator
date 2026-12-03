@@ -163,6 +163,7 @@ def analyze_roadview(folder: Path, case_id: str, revision: int, *,
     report_path = analysis_report_path(folder, revision, source="roadview")
     report["analysis_report"] = report_path.relative_to(folder).as_posix()
     _write_json(report_path, report)
-    APP_LOG.info("[ROADVIEW_ANALYSIS] r%03d semantic=%s observed=%s overlays=%d",
-                 revision, semantic, observed, len(candidates))
+    APP_LOG.debug("[ROADVIEW_ANALYSIS] r%03d semantic=%s observed=%s overlays=%d",
+                  revision, semantic, observed, len(candidates))
+    APP_LOG.info("[ROADVIEW_ANALYSIS] r%03d 완료 · overlays=%d", revision, len(candidates))
     return {**report, "folder": str(folder)}

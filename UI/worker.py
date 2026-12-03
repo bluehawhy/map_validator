@@ -44,7 +44,8 @@ class ControlWorker(QThread):
 
     def _progress(self, message: str) -> None:
         self.progress.emit(message)
-        APP_LOG.info(message, stacklevel=2)
+        # Progress is UI status, not a second INFO copy of start/result logs.
+        APP_LOG.debug(message, stacklevel=2)
 
     def request_stop(self) -> None:
         self._stop.set()
@@ -90,7 +91,7 @@ class ControlWorker(QThread):
                 raise ValueError("교차로 선형 검수 창 제목이 설정되지 않았습니다.")
             current = validate_case_id(read_selected_intersection_id(
                 title,
-                diagnostic=lambda message: APP_LOG.info(
+                diagnostic=lambda message: APP_LOG.debug(
                     "[촬영전ID] %s", message,
                 ),
             ))

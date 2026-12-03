@@ -460,6 +460,8 @@ class MainWindow(QMainWindow):
         log_body_layout.setContentsMargins(0, 0, 0, 0)
         self.logs = QTextEdit()
         self.logs.setReadOnly(True)
+        # The complete session remains on disk; bound Qt document memory.
+        self.logs.document().setMaximumBlockCount(1000)
         log_body_layout.addWidget(self.logs)
         log_layout.addWidget(log_body, 1)
         self.panel_splitter.addWidget(log_panel)
@@ -474,6 +476,7 @@ class MainWindow(QMainWindow):
         self._log_relay = _UILogRelay(self)
         self._log_relay.line_ready.connect(self._append_log_line)
         self._log_handler = _UILogHandler(self._log_relay)
+        self._log_handler.setLevel(max(APP_LOG.getEffectiveLevel(), logging.DEBUG))
         APP_LOG.addHandler(self._log_handler)
 
         footer = QHBoxLayout()
@@ -576,7 +579,7 @@ class MainWindow(QMainWindow):
                 self.center_line_grouping_values = grouping
                 self._save_settings()
                 if changed_threshold:
-                    self._log(f"로드뷰 정지선 threshold 변경: {value:.2f}")
+                    self._log(f"로드뷰 정지선 threshold 변경: {value:.2f}", logging.DEBUG)
                 if changed_grouping:
                     self._log(
                         "입력툴 중앙선 2차 그룹화 기준 변경: "
@@ -752,7 +755,7 @@ class MainWindow(QMainWindow):
             self.case_input.setText(review_id)
             self.geometry_result.setText("새 검수 ID · 촬영/분석 전")
             self.analysis_details.clear()
-            self._log(f"검수 ID 자동 업데이트: {review_id}")
+            self._log(f"검수 ID 자동 업데이트: {review_id}", logging.DEBUG)
 
     def _on_review_monitor_finished(self) -> None:
         if self._close_pending:
@@ -1663,7 +1666,7 @@ class MainWindow(QMainWindow):
                     )
                 )
         else:
-            self._log(f"미지원 결과 형식: {kind}")
+            self._log(f"미지원 결과 형식: {kind}", logging.WARNING)
         self._log(f"결과 폴더: {self.latest_folder}")
         self._log("최종 판정은 반드시 사용자가 진행해야 합니다.")
 
@@ -1700,11 +1703,11 @@ class MainWindow(QMainWindow):
             if sys.platform == "win32":
                 os.startfile(self.latest_folder)
             else:
-                self._log("결과 폴더 열기는 Windows에서 지원합니다.")
+                self._log("결과 폴더 열기는 Windows에서 지원합니다.", logging.WARNING)
 
     def _copy_logs(self) -> None:
         QApplication.clipboard().setText(self.logs.toPlainText())
-        self._log("표시된 작업 로그를 클립보드에 복사했습니다.")
+        self._log("표시된 작업 로그를 클립보드에 복사했습니다.", logging.DEBUG)
 
     def _open_logs_folder(self) -> None:
         if sys.platform == "win32":
@@ -1739,7 +1742,7 @@ class MainWindow(QMainWindow):
                 self.review_monitor.set_paused(True)
                 self.review_monitor.requestInterruption()
                 self.status_label.setText("선택 감시 종료 중")
-                self._log("선택 감시 스레드 종료 요청")
+                self._log("선택 감시 스레드 종료 요청", logging.DEBUG)
             event.ignore()
             return
         APP_LOG.removeHandler(self._log_handler)

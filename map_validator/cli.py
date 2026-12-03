@@ -13,6 +13,7 @@ import yaml
 
 from .road_analysis import RoadSegmenter, analyze_road_mask, draw_review_overlay
 from .capture_naming import capture_file_name
+from .app_logging import configure_app_logging, log_exception_at_source
 
 
 def arguments() -> argparse.Namespace:
@@ -27,6 +28,15 @@ def arguments() -> argparse.Namespace:
 
 
 def main() -> int:
+    logger = configure_app_logging()
+    try:
+        return _run(logger)
+    except Exception as exc:
+        log_exception_at_source(logger, "CLI 작업 실패", exc)
+        return 1
+
+
+def _run(logger) -> int:
     args = arguments()
     if not args.case_id or not all(ch.isalnum() or ch in "-_ " for ch in args.case_id):
         raise ValueError("--case-id supports only letters, numbers, spaces, - and _")
@@ -57,7 +67,7 @@ def main() -> int:
     segmenter = None if args.no_ai else RoadSegmenter(ai_cfg.get("model_name", "nvidia/segformer-b0-finetuned-ade-512-512"))
     frames = []
     step_count = 0 if args.move == "none" else min(args.steps, int(cfg["movement"].get("max_steps", 5)))
-    print("Safety: Mouse to top-left failsafe corner aborts PyAutoGUI operations")
+    logger.info("Safety: Mouse to top-left failsafe corner aborts PyAutoGUI operations")
     for idx in range(step_count + 1):
         if idx > 0:
             movement = cfg["movement"]
@@ -96,7 +106,7 @@ def main() -> int:
             row.update(result.as_dict())
             row["overlay"] = overlay_path.name
         frames.append(row)
-        print(f"Captured {idx+1}/{step_count+1}: {roadview_path.name}, {work_path.name}")
+        logger.info("Captured %d/%d: %s, %s", idx+1, step_count+1, roadview_path.name, work_path.name)
 
     def candidate_summary(key: str) -> str:
         if segmenter is None:
@@ -119,8 +129,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    try:
-        sys.exit(main())
-    except Exception as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
-        sys.exit(1)
+    sys.exit(main())

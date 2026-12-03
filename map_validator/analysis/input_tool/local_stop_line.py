@@ -10,6 +10,7 @@ import logging
 import cv2
 import numpy as np
 
+from ...app_logging import TRACE
 from ..findings import unknown
 from ..line_grouping import group_line_segments
 from .blue_palette import blue_color_mask, blue_palette
@@ -86,7 +87,7 @@ def local_stop_line_candidates(
     previous_minimum = max(14, round(min(h, w) * .042))
     rgb = list(palette["colors"]["stop_line"]["rgb"])
     tolerance = int(palette["tolerance_per_channel"])
-    APP_LOG.info(
+    APP_LOG.debug(
         "[STOP_ANALYSIS][1/5] image=%dx%d roi=%s point=%s rgb=%s tolerance=%d "
         "min_length_px=%d previous_scaled_min_px=%d hough_threshold=%d max_gap_px=%d",
         w, h, [x0,y0,x1,y1], [cx,cy], rgb, tolerance,
@@ -95,14 +96,14 @@ def local_stop_line_candidates(
     raw_mask = blue_color_mask(roi, "stop_line")
     raw_pixels = int(cv2.countNonZero(raw_mask))
     raw_components = _mask_components(raw_mask, (x0,y0))
-    APP_LOG.info(
+    APP_LOG.log(TRACE,
         "[STOP_ANALYSIS][2/5] raw_color_pixels=%d raw_components=%d top20=%s",
         raw_pixels, len(raw_components), raw_components[:20],
     )
     cyan = cv2.morphologyEx(raw_mask, cv2.MORPH_CLOSE, np.ones((2, 2), np.uint8))
     closed_pixels = int(cv2.countNonZero(cyan))
     closed_components = _mask_components(cyan, (x0,y0))
-    APP_LOG.info(
+    APP_LOG.log(TRACE,
         "[STOP_ANALYSIS][3/5] close_kernel=2x2 before=%d after=%d "
         "pixel_delta=%d closed_components=%d top20=%s",
         raw_pixels, closed_pixels, closed_pixels-raw_pixels,
@@ -125,7 +126,7 @@ def local_stop_line_candidates(
                 rejected_lines.append({**item, "reason": "below_minimum_length"})
                 continue
             lines.append(item)
-    APP_LOG.info(
+    APP_LOG.log(TRACE,
         "[STOP_ANALYSIS][4/5] hough_count=%d accepted=%d rejected=%d "
         "accepted_lengths_top20=%s rejected_top20=%s",
         hough_count, len(lines), len(rejected_lines),
@@ -173,7 +174,7 @@ def local_stop_line_candidates(
         "rejected_count": len(rejected_lines), "rejected_segments": rejected_lines,
         "group_count": len(groups), "failure_stage": failure_stage,
     }
-    APP_LOG.info(
+    APP_LOG.log(TRACE,
         "[STOP_ANALYSIS][5/5] fragments=%d groups=%d failure_stage=%s groups_top20=%s",
         len(lines), len(groups), failure_stage,
         [{"id": g["group_id"], "length_px": g["length_px"],

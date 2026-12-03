@@ -11,6 +11,7 @@ import numpy as np
 import logging
 from collections import Counter
 
+from ...app_logging import TRACE
 from ...line_geometry import _canvas
 
 METHOD = "fixed_viewport_center_red_square_v3"
@@ -43,7 +44,7 @@ def find_red_marker(image: np.ndarray) -> dict:
     x1 = min(width, round(canvas_center[0]) + radius_x + 1)
     y1 = min(bottom, round(canvas_center[1]) + radius_y + 1)
     roi = image[y0:y1, x0:x1]
-    APP_LOG.info(
+    APP_LOG.debug(
         "[현재위치][1/5] 입력크기=%dx%d 도면Y=%d~%d 도면중심=%s "
         "탐색ROI=[%d,%d,%d,%d] ROI크기=%dx%d 방식=%s",
         width, height, top, bottom, canvas_center,
@@ -66,7 +67,7 @@ def find_red_marker(image: np.ndarray) -> dict:
         distance = float(np.hypot(cx - canvas_center[0], cy - canvas_center[1]))
         raw_nearest.append((round(distance, 1), [x+x0, y+y0, w, h], area))
     raw_nearest.sort(key=lambda item: item[0])
-    APP_LOG.info(
+    APP_LOG.log(TRACE,
         "[현재위치][2/5] HSV빨강픽셀=%d 원본연결객체=%d 중심근접원본상위8=%s "
         "HSV조건=(H 0~12|170~179, S>=145, V>=130)",
         red_pixels, raw_count - 1, raw_nearest[:8],
@@ -78,7 +79,7 @@ def find_red_marker(image: np.ndarray) -> dict:
     )
     opened_pixels = int(np.count_nonzero(squares))
     count, _, stats, centres = cv2.connectedComponentsWithStats(squares, 8)
-    APP_LOG.info(
+    APP_LOG.debug(
         "[현재위치][3/5] 3x3_OPENING 전픽셀=%d 후픽셀=%d 제거픽셀=%d "
         "후연결객체=%d",
         red_pixels, opened_pixels, red_pixels - opened_pixels, count - 1,
@@ -124,7 +125,7 @@ def find_red_marker(image: np.ndarray) -> dict:
         })
 
     candidates.sort(key=lambda item: item["normalized_center_distance"])
-    APP_LOG.info(
+    APP_LOG.log(TRACE,
         "[현재위치][4/5] 형태필터 통과=%d 탈락내역=%s 탈락샘플(최대12)=%s 후보=%s",
         len(candidates), dict(rejected), rejected_samples, candidates[:12],
     )
@@ -210,7 +211,7 @@ def find_red_marker(image: np.ndarray) -> dict:
             }
 
     point = [best["x"], best["y"]]
-    APP_LOG.info(
+    APP_LOG.debug(
         "[현재위치][5/5] 검출후보 status=candidate 좌표=%s bbox=%s "
         "중심차이픽셀=(%.1f,%.1f) 거리비율=%.3f",
         point, best["bbox"],

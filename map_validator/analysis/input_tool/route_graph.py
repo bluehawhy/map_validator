@@ -9,6 +9,7 @@ from collections import defaultdict
 import cv2
 import numpy as np
 
+from ...app_logging import TRACE
 from .blue_palette import blue_color_mask, blue_palette
 from .line_width import measure_line_width
 from .candidate_rgb import component_rgb_diagnostics
@@ -240,7 +241,7 @@ def merge_arrow_occluded_approaches(image, approach, arrows, revision):
         rejected[reason] += 1
         entry = {"reason": reason, **detail}
         diagnostics.append(entry)
-        APP_LOG.debug("[APPROACH_MERGE] revision=%s rejected=%s", revision, entry)
+        APP_LOG.log(TRACE, "[APPROACH_MERGE] revision=%s rejected=%s", revision, entry)
 
     lookahead = max(15, int(rules.get("tangent_lookahead_px", 45)))
     for i, group in enumerate(groups):
@@ -349,9 +350,9 @@ def merge_arrow_occluded_approaches(image, approach, arrows, revision):
             continue
         parent[root(b)] = root(a)
         accepted.append(p)
-    APP_LOG.info("[APPROACH_MERGE] revision=%s rejected_counts=%s", revision, dict(rejected))
+    APP_LOG.debug("[APPROACH_MERGE] revision=%s rejected_counts=%s", revision, dict(rejected))
     if not accepted:
-        APP_LOG.info("[APPROACH_MERGE] revision=%s raw=%d proposals=%d accepted=0",revision,len(groups),len(proposals))
+        APP_LOG.debug("[APPROACH_MERGE] revision=%s raw=%d proposals=%d accepted=0",revision,len(groups),len(proposals))
         return {**approach,"arrow_merge":{"raw_count":len(groups),"merged_count":len(groups),
                                          "proposals":proposals,"accepted":[],"rules":rules,
                                          "rejected_counts":dict(rejected),"rejected_details":diagnostics}}
@@ -383,7 +384,7 @@ def merge_arrow_occluded_approaches(image, approach, arrows, revision):
             group["width_analysis"] = measure_line_width(exact,origin)
             group["rgb_analysis"] = component_rgb_diagnostics(image,component,exact,origin,group["color_rgb"])
         final.append(group)
-    APP_LOG.info("[APPROACH_MERGE] revision=%s raw=%d merged=%d accepted=%s",
+    APP_LOG.debug("[APPROACH_MERGE] revision=%s raw=%d merged=%d accepted=%s",
                  revision,len(groups),len(final),accepted)
     return {**approach,"groups":final,"group_count":len(final),
             "color_counts":{"approach_path":len(final)},
@@ -583,7 +584,7 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision, *
                       "shared_seed":label is not None and seed_counts[label] > 1,
                       "endpoints":[info["point"] for info in pixel_nodes.values() if info["degree"] <= 1]}
             extension_details.append(detail)
-            APP_LOG.debug("[ROUTE_ANALYSIS] revision=%s component=%s",revision,detail)
+            APP_LOG.log(TRACE, "[ROUTE_ANALYSIS] revision=%s component=%s",revision,detail)
             if not pixel_nodes:
                 issues.append({"candidate_id":cid,"reason":"empty_centerline"})
                 continue
@@ -668,7 +669,7 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision, *
         if (ca < math.cos(math.radians(float(rules.get("approach_arrow_angle_deg",25))))
                 or cb < cos_limit
                 or lateral > width*float(rules.get("approach_arrow_lateral_widths",2))):
-            APP_LOG.debug("[ROUTE_ARROW_JOIN] revision=%s rejected=lane_geometry P=%s I=%s gap=%.2f lateral=%.2f tangent=%s",
+            APP_LOG.log(TRACE, "[ROUTE_ARROW_JOIN] revision=%s rejected=lane_geometry P=%s I=%s gap=%.2f lateral=%.2f tangent=%s",
                           revision,nodes[a]["candidate_id"],nodes[b]["candidate_id"],gap,lateral,[ca,cb])
             return None
         samples = pa+np.linspace(0,1,max(3,math.ceil(gap)+1))[:,None]*(pb-pa)
@@ -695,7 +696,7 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision, *
             evidence.append({"arrow_id":arrow["candidate_id"],"arrow_overlap_px":round(covered,2),
                              "lane_lateral_px":round(lateral,2),"arrow_center_lateral_px":round(center_lateral,2)})
         if not evidence:
-            APP_LOG.debug("[ROUTE_ARROW_JOIN] revision=%s rejected=no_arrow_support P=%s I=%s gap=%.2f",
+            APP_LOG.log(TRACE, "[ROUTE_ARROW_JOIN] revision=%s rejected=no_arrow_support P=%s I=%s gap=%.2f",
                           revision,nodes[a]["candidate_id"],nodes[b]["candidate_id"],gap)
             return None
         # Do not skip a nearer orange stroke on the same inferred connection.
@@ -706,7 +707,7 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision, *
             along = pts @ delta
             across = np.abs(pts[:,0]*delta[1]-pts[:,1]*delta[0])
             if np.any((along > width) & (along < gap-width) & (across <= 3)):
-                APP_LOG.debug("[ROUTE_ARROW_JOIN] revision=%s rejected=intervening_orange P=%s I=%s intervening=%s",
+                APP_LOG.log(TRACE, "[ROUTE_ARROW_JOIN] revision=%s rejected=intervening_orange P=%s I=%s intervening=%s",
                               revision,nodes[a]["candidate_id"],nodes[b]["candidate_id"],edge["candidate_id"])
                 return None
         return max(evidence,key=lambda item:item["arrow_overlap_px"])
@@ -731,7 +732,7 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision, *
                 return
             register(a,b,kind,"approach_arrow_occlusion_review",ca,cb)
             links[-1].update(support)
-            APP_LOG.info("[ROUTE_ARROW_JOIN] revision=%s accepted=%s",revision,links[-1])
+            APP_LOG.debug("[ROUTE_ARROW_JOIN] revision=%s accepted=%s",revision,links[-1])
             return
         # A tiny orange fragment does not yield a reliable tangent. For I→E
         # only, allow that side to be uncertain if the blue lane strongly
@@ -859,20 +860,20 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision, *
         return polygons
 
     for role in ROLES:
-        APP_LOG.debug("[ROUTE_ANALYSIS] revision=%s role=%s endpoints=%s",
+        APP_LOG.log(TRACE, "[ROUTE_ANALYSIS] revision=%s role=%s endpoints=%s",
                      revision,role,[{"node":nid,"candidate":nodes[nid]["candidate_id"],
                                      "point":nodes[nid]["point"],
                                      "outward":outward[nid].round(3).tolist()
                                      if outward.get(nid) is not None else None}
                                     for nid in terminals[role]])
     for key,samples in sorted(rejected_samples.items()):
-        APP_LOG.debug("[ROUTE_ANALYSIS] revision=%s rejected_kind=%s count=%s closest=%s",
+        APP_LOG.log(TRACE, "[ROUTE_ANALYSIS] revision=%s rejected_kind=%s count=%s closest=%s",
                      revision,key,rejected[key],samples[:5])
-    APP_LOG.info("[ROUTE_ANALYSIS] revision=%s graph_nodes=%d edges=%d terminals=%s links=%d rejected=%s rules=%s",
+    APP_LOG.debug("[ROUTE_ANALYSIS] revision=%s graph_nodes=%d edges=%d terminals=%s links=%d rejected=%s rules=%s",
                  revision,len(nodes),len(edges),{k:len(terminals[k]) for k in ROLES},
                  len(links),dict(rejected),rules)
     for link in links:
-        APP_LOG.debug("[ROUTE_ANALYSIS] revision=%s link=%s",revision,link)
+        APP_LOG.log(TRACE, "[ROUTE_ANALYSIS] revision=%s link=%s",revision,link)
 
     all_routes,all_incomplete,approach_results = [],[],[]
     all_duplicates = []
@@ -979,21 +980,21 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision, *
                              if destinations[exit_id] > 1 else base)
             if truncated:
                 r["review_flags"] = sorted(set(r["review_flags"]+["search_truncated"]))
-            APP_LOG.info("[ROUTE_ANALYSIS] revision=%s route=%s status=%s P=%s I=%s E=%s exit_terminal_reached=%s end=%s reason=%s flags=%s",
+            APP_LOG.debug("[ROUTE_ANALYSIS] revision=%s route=%s status=%s P=%s I=%s E=%s exit_terminal_reached=%s end=%s reason=%s flags=%s",
                          revision,r["route_id"],r["status"],pid,r["intersection_ids"],
                          r["exit_ids"],r["exit_terminal_reached"],r["end_point"],r["reason"],r["review_flags"])
         retained_ids = {r["raw_route_id"]:r["route_id"] for r in routes}
         for duplicate in duplicates:
             duplicate["kept_route_id"] = retained_ids[duplicate["kept_raw_route_id"]]
-            APP_LOG.info("[ROUTE_ANALYSIS] revision=%s duplicate_suppressed=%s",
+            APP_LOG.debug("[ROUTE_ANALYSIS] revision=%s duplicate_suppressed=%s",
                          revision,{k:v for k,v in duplicate.items() if k != "suppressed_route"})
         all_duplicates.extend(duplicates)
-        APP_LOG.info("[ROUTE_ANALYSIS] revision=%s dedup_approach=%s raw_connected=%d retained=%d suppressed=%d",
+        APP_LOG.debug("[ROUTE_ANALYSIS] revision=%s dedup_approach=%s raw_connected=%d retained=%d suppressed=%d",
                      revision,pid,raw_connected_count,len(routes),len(duplicates))
         count = len(routes)
         for i,r in enumerate(incomplete,1):
             r["route_id"] = f"{pid}-Q{i}"
-            APP_LOG.info("[ROUTE_ANALYSIS] revision=%s incomplete=%s end=%s I=%s E=%s reason=%s flags=%s",
+            APP_LOG.debug("[ROUTE_ANALYSIS] revision=%s incomplete=%s end=%s I=%s E=%s reason=%s flags=%s",
                          revision,r["route_id"],r["end_point"],r["intersection_ids"],r["exit_ids"],r["reason"],r["review_flags"])
         all_incomplete.extend(incomplete)
         approach_results.append({"approach_id":pid,"start_nodes":starts,"start_reason":start_reason,
@@ -1003,8 +1004,15 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision, *
                                  "search_truncated":truncated,
                                  "status":"search_truncated" if truncated else "candidate" if routes else "incomplete" if incomplete_count else "no_centerline"})
         all_routes.extend(routes)
-        APP_LOG.info("[ROUTE_ANALYSIS] revision=%s approach_summary=%s",revision,approach_results[-1])
-    APP_LOG.info("[ROUTE_ANALYSIS] revision=%s geometry_issues=%s",revision,issues)
+        APP_LOG.debug("[ROUTE_ANALYSIS] revision=%s approach_summary=%s",revision,approach_results[-1])
+    APP_LOG.debug("[ROUTE_ANALYSIS] revision=%s geometry_issues=%s",revision,issues)
+    truncated_count = sum(bool(a["search_truncated"]) for a in approach_results)
+    APP_LOG.info("[ROUTE_ANALYSIS] revision=%s approaches=%d connected=%d incomplete=%d duplicates=%d",
+                 revision,len(approach_results),len(all_routes),
+                 sum(a["incomplete_count"] for a in approach_results),len(all_duplicates))
+    if truncated_count or issues:
+        APP_LOG.warning("[ROUTE_ANALYSIS] revision=%s truncated_approaches=%d geometry_issues=%d",
+                        revision,truncated_count,len(issues))
     return {"method":"skeleton_all_simple_paths_v6_arrow_occlusion","rules":rules,
             "status":"candidate_needs_review" if all_routes else "insufficient_evidence",
             "route_count":len(all_routes),

@@ -88,7 +88,7 @@ def _canvas(image: np.ndarray, *, diagnostics: dict | None = None) -> tuple[int,
     if viewport is not None:
         if diagnostics is not None:
             diagnostics.update(method="ui_viewport_edges", edges_confirmed=True)
-        logging.getLogger(__name__).info(
+        logging.getLogger(__name__).debug(
             "[CANVAS_ANALYSIS] method=ui_viewport_edges image=%dx%d canvas_y=%s edges_confirmed=True",
             w, h, viewport,
         )
@@ -132,7 +132,7 @@ def _canvas(image: np.ndarray, *, diagnostics: dict | None = None) -> tuple[int,
     if diagnostics is not None:
         diagnostics.update(method="ratio_fallback" if fallback else "dark_rows_fallback",
                            edges_confirmed=False)
-    logging.getLogger(__name__).info(
+    logging.getLogger(__name__).debug(
         "[CANVAS_ANALYSIS] method=dark_rows_fallback image=%dx%d dark_row_threshold=0.52 "
         "max_gap_px=%d min_gap_dark_median=%.2f raw_best=%s "
         "raw_runs=%d merged_runs=%d bridged_gap_count=%d bridged_gaps=%s "

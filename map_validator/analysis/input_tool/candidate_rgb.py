@@ -6,6 +6,7 @@ import json
 import cv2
 import numpy as np
 
+from ...app_logging import TRACE
 from .color_config import load_color_config
 
 
@@ -161,6 +162,9 @@ def _log_summary(stats):
 def attach_candidate_rgb_diagnostics(image, checks, logger, revision):
     config = load_color_config()
     palette = config["blue_markings"]
+    failures = 0
+    failure_examples = []
+    trace_enabled = logger.isEnabledFor(TRACE)
     for key, finding in checks.items():
         if key == "ui_text_exclusion" or not isinstance(finding, dict):
             continue
@@ -196,19 +200,27 @@ def attach_candidate_rgb_diagnostics(image, checks, logger, revision):
                     if diag is None:
                         continue
                     width = candidate.get("width_analysis")
-                    if width is not None:
+                    if width is not None and trace_enabled:
                         summary = {k: v for k, v in width.items() if k != "width_samples_px"}
-                        logger.info("[WIDTH_ANALYSIS] revision=%s type=%s candidate=%s source=%s bbox=%s classification=%s reason=%s rules=%s width=%s",
+                        logger.log(TRACE,"[WIDTH_ANALYSIS] revision=%s type=%s candidate=%s source=%s bbox=%s classification=%s reason=%s rules=%s width=%s",
                                     revision, key, cid, candidate.get("source_candidate_id", cid),
                                     candidate.get("bbox"), candidate.get("width_classification", key),
                                     candidate.get("width_classification_reason"), candidate.get("width_rules"),
                                     json.dumps(summary, ensure_ascii=False, separators=(",", ":")))
                     # Keep complete histograms in JSON; log compact per-position summaries.
                     candidate["rgb_analysis"] = diag
-                    logger.info("[RGB_ANALYSIS] revision=%s type=%s stage=%s candidate=%s geometry=%s reference=%s sampling=%s profiles=%s",
-                                revision, key, stage, cid,
-                                candidate.get("endpoints") or candidate.get("bbox"),
-                                json.dumps(diag["reference"], ensure_ascii=False), diag["sampling"],
-                                json.dumps({k:_log_summary(v) for k,v in diag["profiles"].items()}, ensure_ascii=False, separators=(",", ":")))
-                except (ValueError, TypeError, KeyError, IndexError, cv2.error):
-                    logger.exception("[RGB_ANALYSIS] revision=%s type=%s stage=%s candidate=%s diagnostics_failed", revision, key, stage, cid)
+                    if trace_enabled:
+                        logger.log(TRACE, "[RGB_ANALYSIS] revision=%s type=%s stage=%s candidate=%s geometry=%s reference=%s sampling=%s profiles=%s",
+                                   revision, key, stage, cid,
+                                   candidate.get("endpoints") or candidate.get("bbox"),
+                                   json.dumps(diag["reference"], ensure_ascii=False), diag["sampling"],
+                                   json.dumps({k:_log_summary(v) for k,v in diag["profiles"].items()}, ensure_ascii=False, separators=(",", ":")))
+                except (ValueError, TypeError, KeyError, IndexError, cv2.error) as exc:
+                    failures += 1
+                    if len(failure_examples) < 5:
+                        failure_examples.append(f"{key}/{stage}/{cid}:{type(exc).__name__}")
+                    logger.debug("[RGB_ANALYSIS] revision=%s type=%s stage=%s candidate=%s diagnostics_failed",
+                                 revision, key, stage, cid, exc_info=True)
+    if failures:
+        logger.warning("[RGB_ANALYSIS] revision=%s diagnostics_failed=%d examples=%s",
+                       revision, failures, failure_examples)

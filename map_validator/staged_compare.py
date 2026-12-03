@@ -108,7 +108,7 @@ def analyze_stages(
         stage_started = time.perf_counter()
         record = manifest["stages"][stage]
         state = stage_status(folder, record)
-        APP_LOG.info(
+        APP_LOG.debug(
             "분석 진단 단계 | 단계=%s | 촬영상태=%s | 촬영버전=%s | 촬영시각=%s",
             STAGE_LABELS[stage], state, record.get("revision"),
             record.get("captured_at"),
@@ -138,7 +138,7 @@ def analyze_stages(
             raise RuntimeError("촬영 상태 변경으로 원본 파일을 찾지 못했습니다.")
         input_image = _read_image(input_path)
         road_image = _read_image(road_path)
-        APP_LOG.info(
+        APP_LOG.debug(
             "분석 진단 원본 | 단계=%s | 입력툴=%s (%dx%d) | 로드뷰=%s (%dx%d)",
             STAGE_LABELS[stage], input_path.name,
             input_image.shape[1], input_image.shape[0], road_path.name,
@@ -146,7 +146,7 @@ def analyze_stages(
         )
         input_expected, input_overlay, route = extract_input_features(input_image, stage)
         if stage != "before":
-            APP_LOG.info(
+            APP_LOG.debug(
                 "분석 진단 입력경로 | 단계=%s | 경로상태=%s | 추정방향=%s | 회전각=%s"
                 " | 색상선개수=%s | 연결간격=%s | 후보중복=%s | 보류사유=%s",
                 STAGE_LABELS[stage], route.get("status"),
@@ -163,7 +163,7 @@ def analyze_stages(
         roadview_observed, road_overlay, evidence = extract_roadview_features(
             road_image, stage, masks, stop_line_threshold=stop_line_threshold
         )
-        APP_LOG.info(
+        APP_LOG.debug(
             "분석 진단 도로마스크 | 단계=%s | 도로비율=%s | 건물비율=%s"
             " | ROI도로점수=%s | ROI픽셀수=%s",
             STAGE_LABELS[stage], evidence.get("road_ratio"),
@@ -173,7 +173,7 @@ def analyze_stages(
         if stage == "before":
             expected_stop = input_expected["stop_line"]
             observed_stop = roadview_observed["stop_line"]
-            APP_LOG.info(
+            APP_LOG.debug(
                 "분석 진단 정지선 | 입력툴값=%s | 입력툴후보점수=%s"
                 " | 입력툴방법=%s | 입력툴근거=%s | 입력툴사유=%s"
                 " | 로드뷰값=%s | 로드뷰후보점수=%s | 로드뷰방법=%s"
@@ -186,7 +186,7 @@ def analyze_stages(
             )
         else:
             presence = roadview_observed.get("road_exists", {})
-            APP_LOG.info(
+            APP_LOG.debug(
                 "분석 진단 도로존재 | 단계=%s | 판별값=%s | 후보점수=%s"
                 " | 검출방법=%s | 전방ROI=%s | 비율=%s | 기준=도로>=0.24"
                 " 또는 (건물>=0.46, 도로<0.055) | 보류사유=%s",
@@ -211,7 +211,7 @@ def analyze_stages(
         for field, item in compare.items():
             expected_feature = input_expected[field]
             observed_feature = roadview_observed[field]
-            APP_LOG.info(
+            APP_LOG.debug(
                 "분석 진단 항목 | 단계=%s | 항목=%s | 기대값=%s"
                 " | 관측값=%s | 결과=%s | P/F/N근거=%s"
                 " | 기대방법=%s | 기대후보점수=%s | 관측방법=%s"

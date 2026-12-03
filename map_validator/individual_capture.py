@@ -38,6 +38,7 @@ from .individual_capture_index import (
 from .individual_evidence import build_overlay_candidates
 from .analysis.input_tool.candidate_rgb import attach_candidate_rgb_diagnostics
 from .analysis.input_tool.route_graph import analyze_routes, merge_arrow_occluded_approaches
+from .app_logging import TRACE
 from .stage_types import validate_case_id
 
 MANIFEST = "individual_capture.json"
@@ -186,13 +187,13 @@ def capture_and_analyze(
             if int(entry.get("revision", -1)) == revision
         )
 
-    APP_LOG.info(
+    APP_LOG.debug(
         "[개별촬영][위치진단] 촬영버전=%d input_tool이미지=%dx%d "
         "검출시작 (실제지도좌표/진행방향은 추정하지 않음)",
         revision, input_tool_image.shape[1], input_tool_image.shape[0],
     )
     marker = find_red_marker(input_tool_image)
-    APP_LOG.info(
+    APP_LOG.debug(
         "[개별촬영][위치진단] 결과=%s 후보좌표=%s 후보개수=%d "
         "원본빨강픽셀=%d OPENING후픽셀=%d 사유=%s",
         marker["status"], marker.get("point"), len(marker.get("candidates", [])),
@@ -248,7 +249,7 @@ def capture_and_analyze(
                     max(x[2] for x in available),
                     max(x[3] for x in available)]
                    if available else None)
-    APP_LOG.info(
+    APP_LOG.debug(
         "[개별촬영][ROI] scope=%s 기준=%s 현재위치=%s GUIDE=%s STOP=%s PATH=%s C/W내부=%s",
         {name: finding.get("roi_rules", {}).get("positioning")
          for name, finding in (("GUIDE", guide_lines), ("STOP", stop_line), ("PATH", approach_paths))},
@@ -256,7 +257,7 @@ def capture_and_analyze(
         approach_paths.get("roi"),scan_bounds,
     )
     for group in stop_line.get("line_groups",[]):
-        APP_LOG.info(
+        APP_LOG.log(TRACE,
             "[개별촬영][선그룹] %s 구성=%s 방향=%s 좌표=%s",
             group["group_id"],",".join(group["member_ids"]),
             group["angle_deg"],group["endpoints"],
@@ -295,7 +296,7 @@ def capture_and_analyze(
     paint_guidance_roi_border(overlay,guide_lines)
     paint_approach_roi_border(overlay,approach_paths)
     second = center_line.get("second_pass_diagnostics") or {}
-    APP_LOG.info(
+    APP_LOG.debug(
         "[개별촬영][중앙선2차] 조각=%s 1차CG=%s 2차C=%s 쌍=%s 적합=%s 병합=%s "
         "설정=%s 실패사유집계=%s",
         center_line.get("total_segments", 0),
@@ -308,7 +309,7 @@ def capture_and_analyze(
         second.get("rejected_pairs_by_reason", {}),
     )
     for item in second.get("accepted_connections", []):
-        APP_LOG.info(
+        APP_LOG.log(TRACE,
             "[개별촬영][중앙선2차][PASS] %s %s ↔ %s %s "
             "끝점=%.2fpx 기울기=%.2f도 선상=%.2fpx → %s",
             item["from_group"], item["from_endpoint"],
@@ -322,7 +323,7 @@ def capture_and_analyze(
         key=lambda item: item.get("distance_px", float("inf")),
     )
     for item in failures[:20]:
-        APP_LOG.info(
+        APP_LOG.log(TRACE,
             "[개별촬영][중앙선2차][FAIL] %s %s ↔ %s %s "
             "끝점=%.2fpx 기울기=%.2f도 선상=%.2fpx 사유=%s",
             item["from_group"], item["from_endpoint"],
@@ -331,25 +332,25 @@ def capture_and_analyze(
             item["perpendicular_px"], item["reason"],
         )
     if len(failures) > 20:
-        APP_LOG.info(
+        APP_LOG.log(TRACE,
             "[개별촬영][중앙선2차] FAIL 로그 %s/%s개 표시, 전체 비교 좌표·사유는 "
             "individual_analysis JSON의 checks.center_line."
             "second_pass_diagnostics.pair_comparisons 확인",
             20, len(failures),
         )
-    APP_LOG.info(
+    APP_LOG.debug(
         "[개별촬영][유도선/경로] U=%s P=%s I=%s E=%s Q=%s",
         guide_lines.get("group_count",0), approach_paths.get("group_count",0),
         intersection_paths.get("group_count",0), exit_paths.get("group_count",0),
         undecided_blue.get("group_count",0),
     )
-    APP_LOG.info(
+    APP_LOG.debug(
         "[개별촬영][UI문자] 제외영역=%s 흰색제외픽셀=%s 원본W=%s 문자제외후W=%s",
         [r.get("bbox") for r in ui_text.get("regions", [])],
         ui_text.get("excluded_white_pixels", 0),
         raw_white.get("total_segments", 0), after_ui.get("total_segments", 0),
     )
-    APP_LOG.info(
+    APP_LOG.debug(
         "[개별촬영][화살표] A후보=%s 초록외곽기준영역=%spx 흰색제외=%spx 문자제외후W=%s 최종W=%s 겹친조각제외=%s",
         road_arrows.get("candidate_count", 0),
         road_arrows.get("excluded_region_pixels", 0),
@@ -358,7 +359,7 @@ def capture_and_analyze(
         white_markings.get("total_segments", 0),
         white_markings.get("rejected_mask_overlap_segments", 0),
     )
-    APP_LOG.info(
+    APP_LOG.debug(
         "[개별촬영][흰색후보] W조각=%s WG그룹=%s 생략=%s ROI=%s 분류=%s",
         white_markings.get("total_segments", 0),
         white_markings.get("group_count", 0),
