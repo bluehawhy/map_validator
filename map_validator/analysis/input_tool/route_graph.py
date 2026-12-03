@@ -212,11 +212,11 @@ def _lane_spine(pixel_nodes, chains):
     return out_nodes,out_chains
 
 
-def _outward(path, at_start):
+def _outward(path, at_start, lookahead=15):
     seq = path if at_start else path[::-1]
     if len(seq) < 2:
         return None
-    v = np.asarray(seq[0],dtype=float)-np.asarray(seq[min(15,len(seq)-1)],dtype=float)
+    v = np.asarray(seq[0],dtype=float)-np.asarray(seq[min(lookahead,len(seq)-1)],dtype=float)
     norm = float(np.linalg.norm(v))
     return v/norm if norm else None
 
@@ -233,20 +233,37 @@ def merge_arrow_occluded_approaches(image, approach, arrows, revision):
     if len(groups) < 2 or not arrows.get("candidates"):
         return approach
     spines, widths = {}, {}
+    rejected = defaultdict(int)
+    diagnostics = []
+
+    def reject(reason, **detail):
+        rejected[reason] += 1
+        entry = {"reason": reason, **detail}
+        diagnostics.append(entry)
+        APP_LOG.debug("[APPROACH_MERGE] revision=%s rejected=%s", revision, entry)
+
+    lookahead = max(15, int(rules.get("tangent_lookahead_px", 45)))
     for i, group in enumerate(groups):
         rebuilt = _candidate_mask(image, "P", group)
         if rebuilt is None:
+            reject("missing_component", candidate=group["candidate_id"])
             continue
         nodes, chains = _lane_spine(*_pixel_graph(*rebuilt))
         if len(chains) != 1 or len(nodes) != 2:
+            reject("non_single_spine", candidate=group["candidate_id"], chains=len(chains))
             continue
         _, _, line = chains[0]
         width = group.get("width_analysis", {}).get("width_median_px")
         if width is None or len(line) < 8:
+            reject("missing_width_or_short_spine", candidate=group["candidate_id"])
             continue
-        spines[i] = [(line[0], _outward(line, True)),
-                     (line[-1], _outward(line, False))]
+        spines[i] = [(line[0], _outward(line, True, lookahead)),
+                     (line[-1], _outward(line, False, lookahead))]
         widths[i] = float(width)
+        APP_LOG.debug("[APPROACH_MERGE] revision=%s candidate=%s endpoints=%s width=%s lookahead=%s",
+                      revision, group["candidate_id"],
+                      [(p, v.round(3).tolist() if v is not None else None) for p,v in spines[i]],
+                      width, lookahead)
     proposals = []
     cos_limit = math.cos(math.radians(float(rules.get("max_angle_deg", 20))))
     max_gap = float(rules.get("max_gap_px", 120))
@@ -256,41 +273,59 @@ def merge_arrow_occluded_approaches(image, approach, arrows, revision):
             if j <= i:
                 continue
             wa, wb = widths[i], widths[j]
+            pair = {"from_candidate": groups[i]["candidate_id"],
+                    "to_candidate": groups[j]["candidate_id"], "width_px": [wa, wb]}
             if abs(wa-wb) > max(float(rules.get("width_delta_px", 3)),
                                 max(wa,wb)*float(rules.get("width_delta_fraction", .35))):
+                reject("width", **pair)
                 continue
             for ia,(pa,va) in enumerate(spines[i]):
                 for ib,(pb,vb) in enumerate(spines[j]):
                     gap = _distance(pa,pb)
+                    detail = {**pair, "from_point": pa, "to_point": pb, "gap_px": round(gap,3)}
                     if not 0 < gap <= max_gap or va is None or vb is None:
+                        reject("distance_or_missing_tangent", **detail)
                         continue
                     delta = (np.asarray(pb,dtype=float)-pa)/gap
                     ca,cb = float(np.dot(va,delta)),float(np.dot(vb,-delta))
+                    detail["tangent_cos"] = [round(ca,3), round(cb,3)]
                     if min(ca,cb) < cos_limit:
+                        reject("tangent", **detail)
                         continue
+                    matched = False
+                    samples = np.asarray(pa)+np.linspace(0,1,max(3,math.ceil(gap)+1))[:,None]*(np.asarray(pb)-pa)
                     for arrow in arrows["candidates"]:
                         polygon = np.asarray(arrow.get("polygon", []), dtype=np.float32)
                         if polygon.shape != (4,2):
                             continue
-                        axis_angle = math.radians(float(arrow["angle_deg"]))
-                        axis = np.array([math.cos(axis_angle),math.sin(axis_angle)])
-                        if abs(float(np.dot(axis,delta))) < cos_limit:
-                            continue
-                        # The detected rotated rectangle (not its loose bbox)
-                        # must span most of the missing centreline.
-                        if gap > float(arrow["long_side_px"]) + 2*max(wa,wb)+10:
-                            continue
-                        samples = np.asarray(pa)+np.linspace(0,1,max(3,math.ceil(gap)+1))[:,None]*(np.asarray(pb)-pa)
                         margin = float(arrow.get("mask_margin_px",3))
                         coverage = sum(cv2.pointPolygonTest(polygon,tuple(map(float,p)),True) >= -margin
                                        for p in samples)/len(samples)
-                        if coverage < min_coverage:
+                        if coverage == 0:
                             continue
+                        arrow_detail = {**detail, "arrow_id": arrow["candidate_id"],
+                                        "coverage": round(coverage,3)}
+                        axis_angle = math.radians(float(arrow["angle_deg"]))
+                        axis = np.array([math.cos(axis_angle),math.sin(axis_angle)])
+                        axis_cos = abs(float(np.dot(axis,delta)))
+                        arrow_detail["arrow_axis_cos"] = round(axis_cos,3)
+                        if axis_cos < cos_limit:
+                            reject("arrow_axis", **arrow_detail)
+                            continue
+                        if gap > float(arrow["long_side_px"]) + 2*max(wa,wb)+10:
+                            reject("arrow_length", **arrow_detail)
+                            continue
+                        if coverage < min_coverage:
+                            reject("arrow_coverage", **arrow_detail)
+                            continue
+                        matched = True
                         proposals.append({"a":i,"b":j,"a_end":ia,"b_end":ib,
                             "from_point":pa,"to_point":pb,
                             "arrow_id":arrow["candidate_id"],"gap_px":round(gap,3),
                             "coverage":round(coverage,3),"tangent_cos":[round(ca,3),round(cb,3)],
                             "width_px":[wa,wb]})
+                    if not matched:
+                        reject("no_eligible_arrow", **detail)
     # Do not guess across ambiguous adjacent lanes: each endpoint must have
     # exactly one eligible opposite endpoint. Multiple arrows on the same
     # pair are collapsed to the strongest support.
@@ -310,14 +345,16 @@ def merge_arrow_occluded_approaches(image, approach, arrows, revision):
     for p in unique.values():
         a,b = p["a"],p["b"]
         if counts[(a,p["a_end"])] != 1 or counts[(b,p["b_end"])] != 1 or root(a)==root(b):
-            APP_LOG.info("[APPROACH_MERGE] revision=%s rejected=ambiguous_or_cycle pair=%s",revision,p)
+            reject("ambiguous_or_cycle", proposal=p)
             continue
         parent[root(b)] = root(a)
         accepted.append(p)
+    APP_LOG.info("[APPROACH_MERGE] revision=%s rejected_counts=%s", revision, dict(rejected))
     if not accepted:
         APP_LOG.info("[APPROACH_MERGE] revision=%s raw=%d proposals=%d accepted=0",revision,len(groups),len(proposals))
         return {**approach,"arrow_merge":{"raw_count":len(groups),"merged_count":len(groups),
-                                         "proposals":proposals,"accepted":[],"rules":rules}}
+                                         "proposals":proposals,"accepted":[],"rules":rules,
+                                         "rejected_counts":dict(rejected),"rejected_details":diagnostics}}
     sets = defaultdict(list)
     for i in range(len(groups)):
         sets[root(i)].append(i)
@@ -351,7 +388,8 @@ def merge_arrow_occluded_approaches(image, approach, arrows, revision):
     return {**approach,"groups":final,"group_count":len(final),
             "color_counts":{"approach_path":len(final)},
             "raw_groups":groups,"arrow_merge":{"raw_count":len(groups),"merged_count":len(final),
-                     "proposals":proposals,"accepted":accepted,"rules":rules}}
+                     "proposals":proposals,"accepted":accepted,"rules":rules,
+                     "rejected_counts":dict(rejected),"rejected_details":diagnostics}}
 
 
 def _route_geometry(route):
@@ -470,7 +508,7 @@ def _deduplicate_routes(routes,rules):
     return kept,suppressed
 
 
-def analyze_routes(image, approach, intersection, exit_paths, point, revision, *, canvas_bounds=None):
+def analyze_routes(image, approach, intersection, exit_paths, point, revision, *, canvas_bounds=None, road_arrows=None):
     """Enumerate simple paths in phase order; never choose only the nearest exit."""
     rules = dict(blue_palette()["route_linking"])
     max_gap = float(rules["max_gap_px"])
@@ -545,7 +583,7 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision, *
                       "shared_seed":label is not None and seed_counts[label] > 1,
                       "endpoints":[info["point"] for info in pixel_nodes.values() if info["degree"] <= 1]}
             extension_details.append(detail)
-            APP_LOG.info("[ROUTE_ANALYSIS] revision=%s component=%s",revision,detail)
+            APP_LOG.debug("[ROUTE_ANALYSIS] revision=%s component=%s",revision,detail)
             if not pixel_nodes:
                 issues.append({"candidate_id":cid,"reason":"empty_centerline"})
                 continue
@@ -582,7 +620,8 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision, *
             if adj[nid]:
                 eid,_,rev = adj[nid][0]
                 line = edges[eid]["points"]
-                outward[nid] = _outward(line,not rev)
+                lookahead = int(rules.get("approach_tangent_lookahead_px",45)) if role == "P" else 15
+                outward[nid] = _outward(line,not rev,lookahead)
                 endpoint_lengths[nid] = sum(_distance(p,q) for p,q in zip(line,line[1:]))
     linked_in,linked_out = set(),set()
 
@@ -614,6 +653,64 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision, *
         if kind == "I_E":
             linked_in.add(b)
 
+    def approach_arrow_support(a, b, gap, ca, cb):
+        """Extend only P-I joins with observed arrow occlusion in the same lane.
+        Do not relax the ordinary distance limit for every pair of lines."""
+        if not road_arrows or gap > float(rules.get("approach_arrow_gap_px", 100)):
+            return None
+        pa,pb = (np.asarray(nodes[n]["point"],dtype=float) for n in (a,b))
+        va = outward.get(a)
+        if va is None or ca is None or cb is None:
+            return None
+        width = widths[nodes[a]["candidate_id"]]
+        delta = (pb-pa)/gap
+        lateral = abs(float(va[0]*(pb-pa)[1]-va[1]*(pb-pa)[0]))
+        if (ca < math.cos(math.radians(float(rules.get("approach_arrow_angle_deg",25))))
+                or cb < cos_limit
+                or lateral > width*float(rules.get("approach_arrow_lateral_widths",2))):
+            APP_LOG.debug("[ROUTE_ARROW_JOIN] revision=%s rejected=lane_geometry P=%s I=%s gap=%.2f lateral=%.2f tangent=%s",
+                          revision,nodes[a]["candidate_id"],nodes[b]["candidate_id"],gap,lateral,[ca,cb])
+            return None
+        samples = pa+np.linspace(0,1,max(3,math.ceil(gap)+1))[:,None]*(pb-pa)
+        evidence = []
+        for arrow in road_arrows.get("candidates",[]):
+            polygon = np.asarray(arrow.get("polygon",[]),dtype=np.float32)
+            if polygon.shape != (4,2):
+                continue
+            center = polygon.mean(axis=0)-pa
+            center_lateral = abs(float(va[0]*center[1]-va[1]*center[0]))
+            if center_lateral > width:
+                continue
+            angle = math.radians(float(arrow["angle_deg"]))
+            axis = np.array([math.cos(angle),math.sin(angle)])
+            if abs(float(np.dot(axis,va))) < math.cos(math.radians(25)):
+                continue
+            margin = float(arrow.get("mask_margin_px",3))+width/2
+            hits = np.array([cv2.pointPolygonTest(polygon,tuple(map(float,p)),True) >= -margin for p in samples])
+            hit_indices = np.flatnonzero(hits)
+            covered = float(hits.mean()*gap)
+            if (not len(hit_indices) or hit_indices[0]*gap/(len(samples)-1) > width*2
+                    or covered < float(rules.get("approach_arrow_min_overlap_px",12))):
+                continue
+            evidence.append({"arrow_id":arrow["candidate_id"],"arrow_overlap_px":round(covered,2),
+                             "lane_lateral_px":round(lateral,2),"arrow_center_lateral_px":round(center_lateral,2)})
+        if not evidence:
+            APP_LOG.debug("[ROUTE_ARROW_JOIN] revision=%s rejected=no_arrow_support P=%s I=%s gap=%.2f",
+                          revision,nodes[a]["candidate_id"],nodes[b]["candidate_id"],gap)
+            return None
+        # Do not skip a nearer orange stroke on the same inferred connection.
+        for edge in edges.values():
+            if edge["role"] != "I" or edge["candidate_id"] == nodes[b]["candidate_id"]:
+                continue
+            pts = np.asarray(edge["points"],dtype=float)-pa
+            along = pts @ delta
+            across = np.abs(pts[:,0]*delta[1]-pts[:,1]*delta[0])
+            if np.any((along > width) & (along < gap-width) & (across <= 3)):
+                APP_LOG.debug("[ROUTE_ARROW_JOIN] revision=%s rejected=intervening_orange P=%s I=%s intervening=%s",
+                              revision,nodes[a]["candidate_id"],nodes[b]["candidate_id"],edge["candidate_id"])
+                return None
+        return max(evidence,key=lambda item:item["arrow_overlap_px"])
+
     def connect(a,b,kind):
         na,nb = nodes[a],nodes[b]
         if na["candidate_id"] == nb["candidate_id"]:
@@ -621,15 +718,21 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision, *
         pa,pb = na["point"],nb["point"]
         gap = _distance(pa,pb)
         limit = float(rules.get("exit_gap_px",55)) if kind == "I_E" else max_gap
-        if gap > limit:
-            reject(kind,"distance",a,nb,gap)
-            return
         va,vb = outward.get(a),outward.get(b)
         ca=cb=None
         if gap:
             delta = (np.asarray(pb,dtype=float)-pa)/gap
             ca = float(np.dot(va,delta)) if va is not None else None
             cb = float(np.dot(vb,-delta)) if vb is not None else None
+        if gap > limit:
+            support = approach_arrow_support(a,b,gap,ca,cb) if kind == "P_I" else None
+            if support is None:
+                reject(kind,"distance",a,nb,gap,ca,cb)
+                return
+            register(a,b,kind,"approach_arrow_occlusion_review",ca,cb)
+            links[-1].update(support)
+            APP_LOG.info("[ROUTE_ARROW_JOIN] revision=%s accepted=%s",revision,links[-1])
+            return
         # A tiny orange fragment does not yield a reliable tangent. For I→E
         # only, allow that side to be uncertain if the blue lane strongly
         # faces the orange endpoint; the distance and phase still constrain it.
@@ -756,20 +859,20 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision, *
         return polygons
 
     for role in ROLES:
-        APP_LOG.info("[ROUTE_ANALYSIS] revision=%s role=%s endpoints=%s",
+        APP_LOG.debug("[ROUTE_ANALYSIS] revision=%s role=%s endpoints=%s",
                      revision,role,[{"node":nid,"candidate":nodes[nid]["candidate_id"],
                                      "point":nodes[nid]["point"],
                                      "outward":outward[nid].round(3).tolist()
                                      if outward.get(nid) is not None else None}
                                     for nid in terminals[role]])
     for key,samples in sorted(rejected_samples.items()):
-        APP_LOG.info("[ROUTE_ANALYSIS] revision=%s rejected_kind=%s count=%s closest=%s",
+        APP_LOG.debug("[ROUTE_ANALYSIS] revision=%s rejected_kind=%s count=%s closest=%s",
                      revision,key,rejected[key],samples[:5])
     APP_LOG.info("[ROUTE_ANALYSIS] revision=%s graph_nodes=%d edges=%d terminals=%s links=%d rejected=%s rules=%s",
                  revision,len(nodes),len(edges),{k:len(terminals[k]) for k in ROLES},
                  len(links),dict(rejected),rules)
     for link in links:
-        APP_LOG.info("[ROUTE_ANALYSIS] revision=%s link=%s",revision,link)
+        APP_LOG.debug("[ROUTE_ANALYSIS] revision=%s link=%s",revision,link)
 
     all_routes,all_incomplete,approach_results = [],[],[]
     all_duplicates = []
@@ -778,10 +881,22 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision, *
         own = members.get(pid,[])
         ends = [nid for nid in own if nodes[nid]["degree"] <= 1]
         starts = [nid for nid in ends if nid not in linked_out]
-        if not any(nid in linked_out for nid in ends) and starts and point is not None:
-            starts = [min(starts,key=lambda nid:_distance(nodes[nid]["point"],point))]
+        start_reason = "opposite_linked_intersection_endpoint"
+        if not any(nid in linked_out for nid in ends):
+            # The red marker is a position, not a travel direction. Prefer the
+            # end farther from observed intersection geometry for incomplete P.
+            targets = [nodes[n]["point"] for n in terminals["I"]]
+            if starts and targets:
+                starts = [max(starts,key=lambda nid:min(_distance(nodes[nid]["point"],p) for p in targets))]
+                start_reason = "farther_from_intersection"
+            else:
+                start_reason = "direction_unknown_keep_endpoints"
         if not starts:
             starts = ends or own[:1]
+            start_reason = "ambiguous_linked_endpoints"
+        APP_LOG.debug("[ROUTE_ANALYSIS] revision=%s approach=%s start_reason=%s starts=%s linked_ends=%s",
+                      revision,pid,start_reason,[nodes[n]["point"] for n in starts],
+                      [nodes[n]["point"] for n in ends if n in linked_out])
         routes,incomplete,signatures = [],[],set()
         incomplete_count = 0
         states = 0
@@ -881,7 +996,7 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision, *
             APP_LOG.info("[ROUTE_ANALYSIS] revision=%s incomplete=%s end=%s I=%s E=%s reason=%s flags=%s",
                          revision,r["route_id"],r["end_point"],r["intersection_ids"],r["exit_ids"],r["reason"],r["review_flags"])
         all_incomplete.extend(incomplete)
-        approach_results.append({"approach_id":pid,"start_nodes":starts,
+        approach_results.append({"approach_id":pid,"start_nodes":starts,"start_reason":start_reason,
                                  "route_count":len(routes),"connected_count":count,
                                  "raw_connected_count":raw_connected_count,"duplicate_count":len(duplicates),
                                  "incomplete_count":incomplete_count,"incomplete_retained":len(incomplete),"states":states,
@@ -890,7 +1005,7 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision, *
         all_routes.extend(routes)
         APP_LOG.info("[ROUTE_ANALYSIS] revision=%s approach_summary=%s",revision,approach_results[-1])
     APP_LOG.info("[ROUTE_ANALYSIS] revision=%s geometry_issues=%s",revision,issues)
-    return {"method":"skeleton_all_simple_paths_v5_arrow_occlusion","rules":rules,
+    return {"method":"skeleton_all_simple_paths_v6_arrow_occlusion","rules":rules,
             "status":"candidate_needs_review" if all_routes else "insufficient_evidence",
             "route_count":len(all_routes),
             "connected_count":sum(r["status"]=="connected_candidate" for r in all_routes),
@@ -904,4 +1019,4 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision, *
             "rejected_link_counts":dict(rejected),"rejected_link_samples":dict(rejected_samples),
             "geometry_issues":issues,"component_extensions":extension_details,
             "limitations":["2d_crossings_not_proven_connections","interior_links_are_hypotheses",
-                           "orange_candidate_roi_limits","visible_extent_only","p_e_spine_longest_geodesic","p_fragments_bridged_only_at_detected_arrows","other_p_e_gaps_not_bridged","near_identical_route_dedup_is_heuristic"]}
+                           "orange_candidate_roi_limits","visible_extent_only","p_e_spine_longest_geodesic","p_fragments_bridged_only_at_detected_arrows","extended_p_i_joins_require_arrow_evidence","other_p_e_gaps_not_bridged","near_identical_route_dedup_is_heuristic"]}

@@ -6,6 +6,7 @@ Warnings are recorded, not ignored. No live data is sent to a server.
 from __future__ import annotations
 
 import logging
+import os
 import sys
 import traceback
 import warnings
@@ -82,7 +83,12 @@ def configure_app_logging() -> logging.Logger:
     if getattr(logger, "_map_validator_configured", False):
         return logger
 
-    logger.setLevel(logging.INFO)
+    # Development defaults to detailed diagnostics. For release, set
+    # MAP_VALIDATOR_LOG_LEVEL=INFO (or WARNING) without removing debug code.
+    level = os.environ.get("MAP_VALIDATOR_LOG_LEVEL", "DEBUG").strip().upper()
+    if level not in {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}:
+        level = "DEBUG"
+    logger.setLevel(getattr(logging, level))
     logger.propagate = False
     formatter = AppLogFormatter()
     LOG_DIR.mkdir(parents=True, exist_ok=True)
