@@ -116,4 +116,4 @@ map_validator/                 # 저장소 루트
 - 기능 모듈은 `src.*`, 화면 모듈은 `ui.*` 절대 import로 구분한다. UI는 src를 호출하고 src는 UI를 import하지 않는다. 기존 모듈 이름과 검출 알고리즘/저장 스키마는 유지한다. 메인 창 내부 탭 조합은 기존 동작을 보존한다.
 - 기존 결과 폴더, `config.yaml`, `assets/`, `logs/`는 이동하지 않는다. 색상 설정 JSON은 해당 검출 모듈 옆, QSS는 ui/resources에 둔다.
 - Windows에서 기존 대문자 UI 폴더가 남으면 Git의 대소문자 처리 영향을 받을 수 있다. 로컬 변경 및 config.yaml/결과를 먼저 보존하고 새 경로가 정상 체크아웃됐는지 확인한다.
-- 테스트 실행: `python -m unittest discover -s tests -v`. 합성 이미지/임시 폴더 기반이며 WGC, 실제 업무 창 제어, AI 모델 다운로드는 테스트에서 수행하지 않는다. PyQt6 미설치 시 UI 위젯 import 테스트는 건너뛴다.
+- 테스트 실행: `python -m unittest discover -s tests -t . -v`. 합성 이미지/임시 폴더 기반이며 WGC, 실제 업무 창 제어, AI 모델 다운로드는 테스트에서 수행하지 않는다. PyQt6 미설치 시 UI 위젯 import 테스트는 건너뛴다.

@@ -117,7 +117,7 @@ python main.py
 합성 이미지 기반 테스트이며 실제 업무 화면, 검수 ID 및 로그 원본을 사용하지 않습니다. OpenCV 및 NumPy 설치 후 저장소 루트에서 다음을 실행합니다.
 
 ```powershell
-python -m unittest discover -s tests -v
+python -m unittest discover -s tests -t . -v
 ```
 
 검증 범위: P-E 고유 ID, 평행 차로 오연결 방지, 중간 분기 및 진출 연결, 관측 선분 건너뛰기 금지, 미완성 경로, 역방향 전환, 노면 화살표 가림 병합.
@@ -127,4 +127,4 @@ python -m unittest discover -s tests -v
 
 `main.py`가 실행 진입점이며, 기능 코드는 `src/`, 화면/위젯/컨트롤러는 `ui/`, 테스트는 `tests/` 하위 기능별 폴더에 배치합니다. [전체 구조](docs/ARCHITECTURE.md#현재-소스-구조-2026-12-04)
 
-기존 경로 테스트 8개와 색상, 로그, 구조/import, 검수 비교, 파일 이력, UI 위젯 import 테스트를 포함합니다. 저장소 루트에서 `python -m unittest discover -s tests -v`로 실행합니다. 테스트 코드 작성과 실행은 별도 요청 범위에 따릅니다. 기존 Windows 촬영/분석 결과는 그대로 보존합니다.
+기존 경로 테스트 8개와 색상, 로그, 구조/import, 검수 비교, 파일 이력, UI 위젯 import 테스트를 포함합니다. 저장소 루트에서 `python -m unittest discover -s tests -t . -v`로 실행합니다. 테스트 코드 작성과 실행은 별도 요청 범위에 따릅니다. 기존 Windows 촬영/분석 결과는 그대로 보존합니다.

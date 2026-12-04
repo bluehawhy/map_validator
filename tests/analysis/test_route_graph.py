@@ -1,7 +1,7 @@
 """Synthetic regressions for the P/I/E route graph.
 
 The fixtures are artificial line drawings, not workplace screenshots or
-coordinates. Run with: python -m unittest discover -s tests -v
+coordinates. Run with: python -m unittest discover -s tests -t . -v
 """
 import unittest
 
