@@ -103,7 +103,7 @@ def component_rgb_diagnostics(image, component, original_mask, origin, expected_
 def _geometry_diagnostics(image, candidate, reference, member_paths=None):
     endpoints = candidate.get("endpoints")
     polygon = candidate.get("polygon")
-    paths = member_paths or ([endpoints] if endpoints else [])
+    paths = candidate.get("paths") or member_paths or ([endpoints] if endpoints else [])
     vertices = [p for path in paths for p in path] if paths else polygon
     if not vertices:
         return None

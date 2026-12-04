@@ -70,7 +70,7 @@ def build_overlay_candidates(record: dict) -> list[dict]:
         for group in groups:
             label = group.get("group_id") or group.get("candidate_id")
             endpoints = group.get("endpoints")
-            paths = [endpoints] if endpoints and len(endpoints) >= 2 else []
+            paths = group.get("paths") or ([endpoints] if endpoints and len(endpoints) >= 2 else [])
             if key == "dashed_lane_line":
                 paths = [lookup[mid]["endpoints"] for mid in group.get("member_ids", [])
                          if mid in lookup and lookup[mid].get("endpoints")]
@@ -82,7 +82,7 @@ def build_overlay_candidates(record: dict) -> list[dict]:
                 label = segment.get("candidate_id")
                 endpoints = segment.get("endpoints")
                 if label and endpoints:
-                    add("원시 선분 · " + category, label, color, paths=[endpoints],
+                    add("원시 선분 · " + category, label, color, paths=segment.get("paths") or [endpoints],
                         point=segment.get("point"), source=segment, debug=True)
 
     for key, category, color in (

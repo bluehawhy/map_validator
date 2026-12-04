@@ -22,8 +22,9 @@ def local_center_line_candidates(
     roi: list[int] | None,
     grouping_rules: dict | None = None,
 ) -> dict:
-    return _detect_axis_line_candidates(
-        image, point, overlay, roi=roi, lane=False, grouping_rules=grouping_rules,
+    from src.analysis.input_tool.yellow_line_regions import detect_yellow_lines
+    return detect_yellow_lines(
+        image, point, overlay, roi=roi, grouping_rules=grouping_rules,
     )
 
 
