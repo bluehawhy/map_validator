@@ -471,6 +471,7 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision, *
     rejected = defaultdict(int)
     rejected_samples = defaultdict(list)
     widths = {}
+    width_samples = {}
     masks = {}
     outline_cache = {}
     endpoint_lengths = {}
@@ -480,6 +481,9 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision, *
     branch_cos = math.cos(math.radians(float(rules.get("branch_min_angle_deg",35))))
     parallel_cos = math.cos(math.radians(float(rules.get("parallel_angle_deg",25))))
     lateral_widths = float(rules.get("parallel_lateral_widths",.8))
+    endpoint_width_radius = float(rules.get("endpoint_width_radius_px",20))
+    endpoint_width_min_samples = int(rules.get("endpoint_width_min_samples",3))
+    endpoint_width_cache = {}
     short_gap = float(rules.get("short_join_gap_px",8))
     short_cos = float(rules.get("short_join_min_cos",.55))
     strong_cos = float(rules.get("short_join_strong_cos",.94))
@@ -510,7 +514,9 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision, *
                 seed_counts[label] += 1
         for group in groups:
             cid = group["candidate_id"]
-            widths[cid] = float((group.get("width_analysis") or {}).get("width_median_px") or 8.0)
+            width_analysis = group.get("width_analysis") or {}
+            widths[cid] = float(width_analysis.get("width_median_px") or 8.0)
+            width_samples[cid] = width_analysis.get("width_samples_px") or []
             rebuilt = rebuilt_groups[cid]
             if rebuilt is None:
                 issues.append({"candidate_id":cid,"reason":"missing_component_geometry"})
@@ -583,7 +589,30 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision, *
                 endpoint_lengths[nid] = sum(_distance(p,q) for p,q in zip(line,line[1:]))
     linked_in,linked_out = set(),set()
 
-    def reject(kind, reason, a, target, gap, ca=None, cb=None):
+    def endpoint_width(nid):
+        """Reuse original exact-colour medial width samples near this endpoint."""
+        if nid not in endpoint_width_cache:
+            node = nodes[nid]
+            cid = node["candidate_id"]
+            point = node["point"]
+            values = []
+            for sample in width_samples[cid]:
+                value = sample.get("width_px")
+                position = sample.get("point")
+                if (value is not None and position is not None
+                        and math.isfinite(value) and value > 0
+                        and _distance(point,position) <= endpoint_width_radius):
+                    values.append(float(value))
+            local = len(values) >= endpoint_width_min_samples
+            endpoint_width_cache[nid] = {
+                "width_px": float(np.median(values)) if local else widths[cid],
+                "global_width_px": widths[cid],
+                "sample_count": len(values),
+                "source": "endpoint_local_median" if local else "candidate_global_fallback",
+            }
+        return endpoint_width_cache[nid]
+
+    def reject(kind, reason, a, target, gap, ca=None, cb=None, *, detail=None):
         key = kind+"_"+reason
         rejected[key] += 1
         sample = {"from_candidate":nodes[a]["candidate_id"],
@@ -591,6 +620,8 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision, *
                   "to_point":target["point"], "gap_px":round(gap,2),
                   "from_tangent_cos":None if ca is None else round(ca,3),
                   "to_tangent_cos":None if cb is None else round(cb,3)}
+        if detail is not None:
+            sample.update(detail)
         bucket = rejected_samples[key]
         bucket.append(sample)
         bucket.sort(key=lambda item:item["gap_px"])
@@ -725,12 +756,24 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision, *
             reject(kind,"tangent",a,nb,gap,ca,cb)
             return
         # Parallel lane ends can be close and face the same direction but
-        # must not shift across a full lane. Compare both lateral offsets.
+        # must not shift across a full lane. Use local endpoint width rather
+        # than a median biased by thin pixels far from this join.
+        width_detail = None
         if gap and va is not None and vb is not None and abs(float(np.dot(va,vb))) >= parallel_cos:
             lateral = max(abs(float(va[0]*(pb[1]-pa[1])-va[1]*(pb[0]-pa[0]))),
                           abs(float(vb[0]*(pb[1]-pa[1])-vb[1]*(pb[0]-pa[0]))))
-            if lateral > min(widths[na["candidate_id"]],widths[nb["candidate_id"]])*lateral_widths:
-                reject(kind,"parallel_lane_offset",a,nb,gap,ca,cb)
+            wa,wb = endpoint_width(a),endpoint_width(b)
+            lateral_limit = min(wa["width_px"],wb["width_px"])*lateral_widths
+            width_detail = {
+                "endpoint_widths": [wa,wb],
+                "lateral_offset_px": round(lateral,3),
+                "lateral_limit_px": round(lateral_limit,3),
+                "endpoint_width_radius_px": endpoint_width_radius,
+            }
+            if lateral > lateral_limit:
+                reject(kind,"parallel_lane_offset",a,nb,gap,ca,cb,detail=width_detail)
+                APP_LOG.log(TRACE,"[ROUTE_WIDTH_JOIN] revision=%s rejected %s -> %s detail=%s",
+                            revision,na["candidate_id"],nb["candidate_id"],width_detail)
                 return
         skipped = intervening_orange(pa,pb,{na["candidate_id"],nb["candidate_id"]})
         if skipped is not None:
@@ -741,6 +784,10 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision, *
         register(a,b,kind,"short_orange_tangent_review" if short_orange
                  else "short_endpoint_review" if short_join and min(ca,cb)<cos_limit
                  else "endpoint_to_endpoint",ca,cb)
+        if width_detail is not None:
+            links[-1].update(width_detail)
+            APP_LOG.log(TRACE,"[ROUTE_WIDTH_JOIN] revision=%s accepted %s -> %s detail=%s",
+                        revision,na["candidate_id"],nb["candidate_id"],width_detail)
 
     for a in terminals["P"]:
         for b in terminals["I"]:

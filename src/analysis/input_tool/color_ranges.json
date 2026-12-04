@@ -228,6 +228,8 @@
       "max_gap_angle_deg": 30,
       "parallel_angle_deg": 25,
       "parallel_lateral_widths": 0.8,
+      "endpoint_width_radius_px": 20,
+      "endpoint_width_min_samples": 3,
       "short_join_gap_px": 8,
       "short_join_min_cos": 0.55,
       "short_join_strong_cos": 0.94,
@@ -236,7 +238,7 @@
       "max_traversal_turn_deg": 105,
       "max_states_per_approach": 50000,
       "max_routes_per_approach": 256,
-      "note": "현장 보정값: P-I/I-I 40px, I-E 55px, 끝점 접선 30도 및 평행 차로 횡편차 0.8배 굵기. 짧은 끝점 연결은 한쪽 강한 접선 근거가 있을 때만 허용. 내부 접속 기본 14px, I-I 회전 분기만 22px/최소 분기각 35도. P-I 화살표 가림은 기존 최대 100px. 주황 선분 건너뛰기 및 역방향 탐색 제한.",
+      "note": "현장 보정값: P-I/I-I 40px, I-E 55px, 끝점 접선 30도 및 평행 차로 횡편차는 연결 끝점 반경 20px의 실제 색상 굵기 표본 중앙값 중 작은 값의 0.8배(최소 3표본, 부족 시 해당 후보 전체 중앙값). 짧은 끝점 연결은 한쪽 강한 접선 근거가 있을 때만 허용. 내부 접속 기본 14px, I-I 회전 분기만 22px/최소 분기각 35도. P-I 화살표 가림은 기존 최대 100px. 주황 선분 건너뛰기 및 역방향 탐색 제한.",
       "interior_gap_px": 14,
       "exit_gap_px": 55,
       "duplicate_note": "완성 경로는 P-E 조합당 한 개. 추정 길이 최소, 관측 I 길이 최대, 추정 연결 개수 최소 순으로 대표 선택. 다른 기하는 검수용 JSON에 보존."
