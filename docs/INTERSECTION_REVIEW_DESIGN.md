@@ -195,15 +195,15 @@ output.directory/
 
 | 영역 | 책임 | 상태 |
 |---|---|---|
-| `UI/app.py` | 4개 촬영 버튼·단계 상태·검수 결과 UI | 초기 구현 완료 · Windows 확인 필요 |
-| `UI/worker.py` | 단계별 WGC 촬영·저장 사진 비교 작업 | 초기 구현 완료 · Windows 확인 필요 |
-| `map_validator/wgc_capture.py` | 대상 창을 건드리지 않는 WGC 캡처 | 기존 구현 |
-| `map_validator/stage_types.py` | 단계/상태/검증 규칙 | 구현 |
-| `map_validator/staged_capture.py` | 단계별 쌍 저장·재촬영 이력 | 구현 |
-| `map_validator/input_features.py` | 입력툴 기대값 추출 | 정지선·경로 후보 구현 / 개수·화살표 보류 |
-| `map_validator/roadview_features.py` | 로드뷰 관측값 추출 | 도로/건물·정지선·컬러 후보 구현 / 개수 보류 |
-| `map_validator/staged_compare.py` | 항목별 비교·결과 JSON | 구현 |
-| `map_validator/line_geometry.py` | 기존 색상 선형 후보 추정 | 기존 코드 참고 |
+| `ui/screens/main_window.py` | 4개 촬영 버튼·단계 상태·검수 결과 UI | 초기 구현 완료 · Windows 확인 필요 |
+| `ui/controllers/worker.py` | 단계별 WGC 촬영·저장 사진 비교 작업 | 초기 구현 완료 · Windows 확인 필요 |
+| `src/capture/wgc_capture.py` | 대상 창을 건드리지 않는 WGC 캡처 | 기존 구현 |
+| `src/review/stage_types.py` | 단계/상태/검증 규칙 | 구현 |
+| `src/capture/staged_capture.py` | 단계별 쌍 저장·재촬영 이력 | 구현 |
+| `src/analysis/input_tool/input_features.py` | 입력툴 기대값 추출 | 정지선·경로 후보 구현 / 개수·화살표 보류 |
+| `src/analysis/roadview/roadview_features.py` | 로드뷰 관측값 추출 | 도로/건물·정지선·컬러 후보 구현 / 개수 보류 |
+| `src/review/staged_compare.py` | 항목별 비교·결과 JSON | 구현 |
+| `src/geometry/line_geometry.py` | 기존 색상 선형 후보 추정 | 기존 코드 참고 |
 
 **진행 상태:** M1 단계별 촬영/재촬영/상태 초기 구현 → M2 진입 전 항목의 초기 색상·정지선 후보 구현(차로 수·화살표 등 보류) → M3 방향별 도로/건물 후보 구현(차로 수·유도선 개수 등 보류) → M4 결과·근거 UI 초기 구현 → M5 사용자의 한 단계씩 현장 테스트에 따라 임계값·정확도를 보정.
 
@@ -256,7 +256,7 @@ output.directory/
 
 개별 촬영에서 Hough 조각 S1~SN을 기울기(±8°), 같은 선상 위치(법선 수직거리 ≤6px), 투영 구간 겹침 또는 연결 간격(≤12px)으로 그룹화한다. 같은 기울기라도 평행한 별도 선은 병합하지 않는다. 수평선은 Y, 수직선은 X, 경사선은 직선에 직각인 거리로 같은 선상 여부를 확인한다. 그룹 G1~GN은 보라색 통합 선 및 초록색 라벨로 표시하며, UI는 **그룹 후보 수 / 원본 조각 수 / 구성 번호**를 함께 제시한다.
 
-선 그룹화는 `map_validator/analysis/line_grouping.py`에서 도로 표시 종류와 무관하게 구현한다. 현재 **정지선 후보 검수**에만 연결되어 있고 차선·중앙선 등에는 추후 각 특징 검출기에서 재사용할 수 있다. 정지선 존재 여부를 자동 확정하지 않는다.
+선 그룹화는 `src/analysis/line_grouping.py`에서 도로 표시 종류와 무관하게 구현한다. 현재 **정지선 후보 검수**에만 연결되어 있고 차선·중앙선 등에는 추후 각 특징 검출기에서 재사용할 수 있다. 정지선 존재 여부를 자동 확정하지 않는다.
 
 ## 2026-11-17 개별 원본 촬영과 저장본 분석 분리
 
@@ -366,7 +366,7 @@ output.directory/
 
 ## 2026-11-17 색상 고정 유도선 연결 집합 및 차량 기준 GUIDE ROI
 
-- 현장 이미지의 대표 색상 **초록 RGB(0,128,0), 주황 RGB(255,128,0), 진파랑 RGB(0,0,255)**을 `map_validator/analysis/input_tool/color_ranges.json.guide_lines`에 고정 정의한다. OpenCV WGC BGR 이미지에서 RGB 순서를 변환해 픽셀을 찾으며, 채널별 허용 오차는 초깃값 24다. 시안 RGB(0,128,255)와 진파랑은 구분한다.
+- 현장 이미지의 대표 색상 **초록 RGB(0,128,0), 주황 RGB(255,128,0), 진파랑 RGB(0,0,255)**을 `src/analysis/input_tool/color_ranges.json.guide_lines`에 고정 정의한다. OpenCV WGC BGR 이미지에서 RGB 순서를 변환해 픽셀을 찾으며, 채널별 허용 오차는 초깃값 24다. 시안 RGB(0,128,255)와 진파랑은 구분한다.
 - 유도선은 곡선/분기가 있을 수 있으므로 직선 Hough 기울기로 합치지 않는다. **색상별 마스크 → 3×3 작은 공백 메움 → 8방향 연결 요소**로 같은 색상의 이어진 픽셀 집합을 탐색해 `U1, U2…` 검수 후보로 기록한다. 초기 최소 연결 픽셀 30, 최소 외곽 장변 25px 기준이다. 서로 다른 색상은 교차해도 하나로 병합하지 않는다. 실제 유도선이나 주행 경로의 확정은 하지 않는다.
 - **차량 현재 위치의 빨간 표시점 기준 유도선 전용 ROI**를 정지선 ROI와 별도 산출한다. 좌우 반폭: 이미지 너비 34%(최소 55px). 위쪽: 현재 위치−이미지 높이 34%(최소 45px), 단 **HDL View 하단으로 정해진 정지선 ROI 위쪽보다 6px 아래**까지만 허용. 아래쪽: 현재 위치+이미지 높이 24%(최소 35px), 정지선 ROI 하단을 넘지 않음. 수치는 `guide_lines.roi` JSON에서 조정한다.
 - 근거 이미지에 기존 주황 `STOP ROI`와 구분되는 **자주색 `GUIDE ROI` 2px 사각형 테두리/라벨**을 마지막 렌더링 단계에 표시한다. U 그룹의 외곽 윤곽·대표점·번호를 표시하고, `checks.guidance_lines` JSON에 ROI, RGB 색상, 연결 그룹 중심·외곽·연결 픽셀수·색상별 집계·설정을 보존한다.
@@ -409,7 +409,7 @@ output.directory/
 
 - **최신 확정 기준:** GUIDE, STOP, PATH의 상단/하단은 모두 **빨간 현재 위치 표시점 `red_marker.point`**의 화면 Y좌표에서 도면 높이의 고정 비율 또는 고정 px만큼 위아래로 이동하여 산정한다. ROI끼리 좌표를 참조하거나 먼저 검출된 시안색 선분을 ROI 경계로 사용하지 않는다. 위 2026-11-17 'GUIDE/STOP/PATH ROI 위치 재설정'에 기록된 **`stop_line_reference` 및 GUIDE 높이에 의존하는 STOP 상단 계산은 폐기**한다.
 - 공통 `canvas_bounds`는 영상 도면의 클리핑과 비율 크기 계산에만 사용한다. `GUIDE ROI`: 위 65%, 아래 4%, 좌우 반폭 도면 너비 18%. `STOP ROI`: 위 **45.5%**, 아래 10%, 좌우 반폭 18%. 이 45.5%는 이전 GUIDE 상방 높이 65%의 **약 70%에 해당하는 고정 크기**라는 뜻이며 실제 GUIDE ROI 좌표와 무관하다. `PATH ROI`: 위 45%, 아래 4px, 좌우 반폭 30%. 작은 도면에서 각 `min_*_px` 기준을 적용한다.
-- `map_validator/analysis/input_tool/local_stop_line.py`에서 `detect_stop_line_reference`를 삭제하고 `guide_roi`, `stop_reference` 인수와 연결된 계산을 제거한다. `local_guidance_line.py`에서도 `stop_line_y`, `stop_reference` 인수를 제거한다. `individual_capture.py`는 동일한 `point`와 `canvas_bounds`를 세 검출기에 각각 전달한다. JSON의 `stop_line_reference` 최상위 필드는 새 분석 결과에서 제거하며, 검사 목적 외부 원본 PNG와 이전 분석 이력은 보존한다.
+- `src/analysis/input_tool/local_stop_line.py`에서 `detect_stop_line_reference`를 삭제하고 `guide_roi`, `stop_reference` 인수와 연결된 계산을 제거한다. `local_guidance_line.py`에서도 `stop_line_y`, `stop_reference` 인수를 제거한다. `individual_capture.py`는 동일한 `point`와 `canvas_bounds`를 세 검출기에 각각 전달한다. JSON의 `stop_line_reference` 최상위 필드는 새 분석 결과에서 제거하며, 검사 목적 외부 원본 PNG와 이전 분석 이력은 보존한다.
 - 기존 S/G 및 A 공통 STOP ROI, U GUIDE, P PATH, C/W의 내부 후보 검출(`candidate_search_bounds`)은 유지한다. LINE ROI 테두리는 복구하지 않는다. 또한 정지선 검출의 선 길이 계산에서 이미지 크기 변수의 기존 불일치(`height,width` 미정의)를 `h,w`로 바로잡는다.
 - **검증 상태:** 원격 소스·호출 관계 정적 확인만 실시. Windows 현장 실행·자동 테스트 및 테스트 코드 추가는 요청받지 않아 수행하지 않았다.
 
@@ -562,3 +562,8 @@ output.directory/
 - I-I 내부 회전 분기만 최대 22px까지 검토(일반 14px 유지). 출발 접선이 연결을 향하고 대상 선형과 최소 35도 차이일 때만 분기 후보로 추가한다. 평행 차로 옆 이동은 제외한다. 탐색 시 추정 간격 두 개를 연속 통과하거나 105도를 넘는 역방향 전환을 제외한다.
 - 새 한계값은 현장 보정용이다. 전체 경로 개수나 특정 P/E 번호를 강제로 맞추지 않는다. 실제 연결 여부는 여전히 사람 검수 대상이다. TRACE/DEBUG 및 JSON에 연결/탈락 근거, INFO에 전체 요약을 기록한다. 원본 촬영/ROI/색상 검출 및 기존 JSON 보관 방식은 변경하지 않는다.
 - 회귀 테스트: 합성 이미지로 평행 차로, 회전 분기, 중간 선분 건너뛰기, 동일 P-E 대표 선택 및 역방향·미연결 케이스를 검증한다. 실제 업무 촬영 데이터는 저장소에 추가하지 않는다.
+
+
+## 2026-12-04 소스 디렉터리 재구성
+
+기능은 src, UI는 ui, 실행 진입점은 main.py, 테스트는 tests 하위 기능별 패키지로 정리한다. 이 변경은 분석 기준/검수 결과/촬영 및 저장 스키마 변경이 아니다. [현재 구조](ARCHITECTURE.md#현재-소스-구조-2026-12-04)를 따른다. 기존 촬영·분석 데이터는 유지한다.

@@ -5,12 +5,12 @@
 ```text
 map_validator/
 ├── UI/                         # Windows 제어창 (PyQt6)
-│   ├── __main__.py              # python -m UI 진입점
+│   ├── __main__.py              # python main.py 진입점
 │   ├── app.py                   # UI 구성과 화면 전환
 │   ├── ...                      # 위젯, 작업 스레드, UI 보조 코드
 │   └── run_ui.bat               # Windows 실행 배치 파일
 ├── map_validator/               # 재사용 가능한 검수 엔진
-│   ├── __main__.py              # python -m map_validator 진입점
+│   ├── __main__.py              # python main.py --cli 진입점
 │   ├── cli.py                   # 명령행 옵션과 실행 흐름
 │   ├── windows.py               # 창 탐색, 입력, 캡처
 │   ├── road_analysis.py         # 로드뷰 도로 영역 분할
@@ -62,20 +62,20 @@ map_validator/
 
 | 책임 | 모듈 |
 |---|---|
-| Windows 창 찾기, 클릭, W/S 입력, 화면 캡처 | `map_validator/windows.py` |
-| 도로 마스크와 좌·우 후보 표시 | `map_validator/road_analysis.py` |
-| 로드뷰의 도로 중심 경로 추정 | `map_validator/road_shape.py` |
-| 입력툴의 하늘색→주황색→파란색 선형 경로 추출 및 후보 대조 | `map_validator/line_geometry.py` |
-| 기존 형식 이미지 비교 | `map_validator/saved_analysis.py` |
-| 단계별 촬영 상태·이미지 쌍 이력 | `map_validator/stage_types.py`, `staged_capture.py` |
-| 입력툴 기대값(정지선·색상 선형) | `map_validator/input_features.py` |
-| 로드뷰 실제 관측(도로·건물 등) | `map_validator/roadview_features.py` |
-| 진입 전 정지선 검출(시안색/흰색), 횡단보도 구분, threshold | `map_validator/stop_line.py` |
-| 4단계 검수 비교/보고서 | `map_validator/staged_compare.py` |
-| 진입 전 좌/직/우 + 진입 후 좌/직/우 정면 점수 계산·저장 | `map_validator/road_scores.py` |
-| 두 프로그램 비활성 캡처 | `map_validator/wgc_capture.py` |
-| CLI 인자와 전체 작업 실행 | `map_validator/cli.py` |
-| PyQt6 사용자 인터페이스 | `UI/` |
+| Windows 창 찾기, 클릭, W/S 입력, 화면 캡처 | `src/platform/windows.py` |
+| 도로 마스크와 좌·우 후보 표시 | `src/analysis/roadview/road_analysis.py` |
+| 로드뷰의 도로 중심 경로 추정 | `src/geometry/road_shape.py` |
+| 입력툴의 하늘색→주황색→파란색 선형 경로 추출 및 후보 대조 | `src/geometry/line_geometry.py` |
+| 기존 형식 이미지 비교 | `src/storage/saved_analysis.py` |
+| 단계별 촬영 상태·이미지 쌍 이력 | `src/review/stage_types.py`, `staged_capture.py` |
+| 입력툴 기대값(정지선·색상 선형) | `src/analysis/input_tool/input_features.py` |
+| 로드뷰 실제 관측(도로·건물 등) | `src/analysis/roadview/roadview_features.py` |
+| 진입 전 정지선 검출(시안색/흰색), 횡단보도 구분, threshold | `src/geometry/stop_line.py` |
+| 4단계 검수 비교/보고서 | `src/review/staged_compare.py` |
+| 진입 전 좌/직/우 + 진입 후 좌/직/우 정면 점수 계산·저장 | `src/analysis/roadview/road_scores.py` |
+| 두 프로그램 비활성 캡처 | `src/capture/wgc_capture.py` |
+| CLI 인자와 전체 작업 실행 | `src/core/cli.py` |
+| PyQt6 사용자 인터페이스 | `ui/` |
 | 보고서 형식·판정 상태 설명 | `docs/REQUIREMENTS.md` 및 엔진 보고서 코드 |
 
 새로 구현한 4단계 수동 촬영·선형/도로/건물 후보 비교는 단계 정의, 이미지 추출, 검수 비교 모듈로 분리했다. 점수 데이터는 검수 ID별 `road_scores.json`·`score_history/`에 보존하고 모든 교차로의 최신값은 `output.directory/road_scores.csv` 한 파일에서 집계한다. 해당 CSV와 원본 스코어 이력은 로컬 업무 자료이므로 Git에서 제외한다. 차로 수·복합 화살표·유도선 개수 등의 정확한 자동 인식은 현장 표본과 명확한 입력툴 표시 기준을 바탕으로 보완한다. 향후 정확한 3D 도로 좌표 비교가 필요하면 지도 기준점·카메라 자세·위치 보정 기능을 별도 모듈로 설계한다. 실제 데이터와 결과는 `results/`, `config.yaml`, 로컬 캐시에 두고 버전 관리하지 않는다.
@@ -116,8 +116,8 @@ map_validator/
 ├── intersection/roads.py        # road_id / angle_deg / role / checks
 └── individual_capture.py        # 개별 원본·근거·보고서·이력 저장
 
-UI/app.py                           # 두 탭, 개별 근거 이미지 열기
-UI/worker.py                        # 기존 4단계와 개별 WGC 작업
+ui/screens/main_window.py                           # 두 탭, 개별 근거 이미지 열기
+ui/controllers/worker.py                        # 기존 4단계와 개별 WGC 작업
 ```
 
 기존 `input_features.py` / `roadview_features.py`는 호환 진입점으로 유지하며, 이전 `stop_line.py` 등에는 기존 검출 코드가 남아있다. 더 이상 호출되지 않는 레거시를 **참조 검증 없이 삭제하지 않는다**.
@@ -144,31 +144,31 @@ output.directory/
             └── input_tool_r001_focus.png
 ```
 
-`UI/image_preview.py`는 PyQt6 확대 근거 미리보기를 전담한다. 개별 임시 촬영 기록은 단계별 스테이지 원본이나 정식 검수 ID 폴더를 변경하지 않는다.
+`ui/widgets/image_preview.py`는 PyQt6 확대 근거 미리보기를 전담한다. 개별 임시 촬영 기록은 단계별 스테이지 원본이나 정식 검수 ID 폴더를 변경하지 않는다.
 
 ## 선 그룹 공통 모듈 (2026-11-16)
 
-`map_validator/analysis/line_grouping.py`는 개별 정지선 후보를 비롯하여 향후 차선·중앙선·유도선에 재사용할 **선 조각 기하 그룹화**를 담당한다. 현재 정지선 후보와 노란 중앙선 후보에 재사용하며, 특징별 검출은 `analysis/input_tool/local_stop_line.py`와 `analysis/input_tool/local_center_line.py`로 분리한다. 기존 원본 PNG 파일 구조는 유지하며 C 포인트 및 중앙선 그룹은 `individual_analysis*.json`의 `checks.center_line`에 추가한다.
+`src/analysis/line_grouping.py`는 개별 정지선 후보를 비롯하여 향후 차선·중앙선·유도선에 재사용할 **선 조각 기하 그룹화**를 담당한다. 현재 정지선 후보와 노란 중앙선 후보에 재사용하며, 특징별 검출은 `analysis/input_tool/local_stop_line.py`와 `analysis/input_tool/local_center_line.py`로 분리한다. 기존 원본 PNG 파일 구조는 유지하며 C 포인트 및 중앙선 그룹은 `individual_analysis*.json`의 `checks.center_line`에 추가한다.
 
 ## 흰색 차선 포인트 검출 (2026-11-17)
 
-- `map_validator/analysis/input_tool/local_center_line.py`: 중앙선/차선 공통 HSV·Hough·기하학적 그룹화 알고리즘
-- `map_validator/analysis/input_tool/local_lane_line.py`: 흰색 마스크를 선택하는 차선 후보 진입점
-- `map_validator/individual_capture.py`: 개별 촬영 재분석 시 `checks.lane_line` 기록과 오버레이 생성
-- `UI/app.py`: L# 후보 개수·픽셀 좌표·그룹 구성 표시
+- `src/analysis/input_tool/local_center_line.py`: 중앙선/차선 공통 HSV·Hough·기하학적 그룹화 알고리즘
+- `src/analysis/input_tool/local_lane_line.py`: 흰색 마스크를 선택하는 차선 후보 진입점
+- `src/capture/individual_capture.py`: 개별 촬영 재분석 시 `checks.lane_line` 기록과 오버레이 생성
+- `ui/screens/main_window.py`: L# 후보 개수·픽셀 좌표·그룹 구성 표시
 
 ## 2026-11-17 흰색 차선 실선 우선·점선 분리 탐지
 
 - `analysis/input_tool/local_lane_line.py`: 기존 중앙선/흰색 차선의 공통 긴 선 검출기를 이용해 실선 L 그룹을 선별하고, 수용한 실선 부분을 제외한 마스크에서 짧은 흰색 점선을 D 그룹으로 탐지한다.
 - `analysis/line_grouping.py`: 실선/점선 모두 공통 기울기·동일 선상 그룹화 로직을 재사용한다.
 - `individual_capture.py`: 선택한 원본 재분석 시 `checks.lane_line`과 `checks.dashed_lane_line`를 분리 기록하고 동일 오버레이에 후보 포인트를 그린다.
-- `UI/app.py`: 후보 분석 텍스트에 실선 L 및 점선 D의 그룹·간격·좌표를 표시한다. 원본 PNG 보존과 개별 촬영 목록 정책은 유지한다.
+- `ui/screens/main_window.py`: 후보 분석 텍스트에 실선 L 및 점선 D의 그룹·간격·좌표를 표시한다. 원본 PNG 보존과 개별 촬영 목록 정책은 유지한다.
 
 ## 2026-11-17 원본 PNG 기준 개별 촬영 이력 복구
 
-- `map_validator/individual_capture_index.py`: 개별 촬영 원본 `input_tool_rNNN.png` 탐색 및 버전 인덱스(표시용 JSON과 독립).
-- `map_validator/individual_capture.py`: manifest의 누락된 버전만 원본 기준으로 복구하며 복구 시간의 출처를 기록. 원본 PNG와 기존 분석 데이터를 삭제하거나 변경하지 않는다.
-- `UI/individual_review_controls.py`: 사진 목록을 manifest가 아닌 인덱스의 실제 원본 PNG 기준으로 작성한다.
+- `src/storage/individual_capture_index.py`: 개별 촬영 원본 `input_tool_rNNN.png` 탐색 및 버전 인덱스(표시용 JSON과 독립).
+- `src/capture/individual_capture.py`: manifest의 누락된 버전만 원본 기준으로 복구하며 복구 시간의 출처를 기록. 원본 PNG와 기존 분석 데이터를 삭제하거나 변경하지 않는다.
+- `ui/widgets/individual_review_controls.py`: 사진 목록을 manifest가 아닌 인덱스의 실제 원본 PNG 기준으로 작성한다.
 
 ## 2026-11-17 색상 후보 우선 검출 및 단계별 제외 설계
 
@@ -222,7 +222,7 @@ output.directory/
 
 ## 2026-11-17 색상 고정 유도선 연결 집합 및 차량 기준 GUIDE ROI
 
-- 현장 이미지의 대표 색상 **초록 RGB(0,128,0), 주황 RGB(255,128,0), 진파랑 RGB(0,0,255)**을 `map_validator/analysis/input_tool/color_ranges.json.guide_lines`에 고정 정의한다. OpenCV WGC BGR 이미지에서 RGB 순서를 변환해 픽셀을 찾으며, 채널별 허용 오차는 초깃값 24다. 시안 RGB(0,128,255)와 진파랑은 구분한다.
+- 현장 이미지의 대표 색상 **초록 RGB(0,128,0), 주황 RGB(255,128,0), 진파랑 RGB(0,0,255)**을 `src/analysis/input_tool/color_ranges.json.guide_lines`에 고정 정의한다. OpenCV WGC BGR 이미지에서 RGB 순서를 변환해 픽셀을 찾으며, 채널별 허용 오차는 초깃값 24다. 시안 RGB(0,128,255)와 진파랑은 구분한다.
 - 유도선은 곡선/분기가 있을 수 있으므로 직선 Hough 기울기로 합치지 않는다. **색상별 마스크 → 3×3 작은 공백 메움 → 8방향 연결 요소**로 같은 색상의 이어진 픽셀 집합을 탐색해 `U1, U2…` 검수 후보로 기록한다. 초기 최소 연결 픽셀 30, 최소 외곽 장변 25px 기준이다. 서로 다른 색상은 교차해도 하나로 병합하지 않는다. 실제 유도선이나 주행 경로의 확정은 하지 않는다.
 - **차량 현재 위치의 빨간 표시점 기준 유도선 전용 ROI**를 정지선 ROI와 별도 산출한다. 좌우 반폭: 이미지 너비 34%(최소 55px). 위쪽: 현재 위치−이미지 높이 34%(최소 45px), 단 **HDL View 하단으로 정해진 정지선 ROI 위쪽보다 6px 아래**까지만 허용. 아래쪽: 현재 위치+이미지 높이 24%(최소 35px), 정지선 ROI 하단을 넘지 않음. 수치는 `guide_lines.roi` JSON에서 조정한다.
 - 근거 이미지에 기존 주황 `STOP ROI`와 구분되는 **자주색 `GUIDE ROI` 2px 사각형 테두리/라벨**을 마지막 렌더링 단계에 표시한다. U 그룹의 외곽 윤곽·대표점·번호를 표시하고, `checks.guidance_lines` JSON에 ROI, RGB 색상, 연결 그룹 중심·외곽·연결 픽셀수·색상별 집계·설정을 보존한다.
@@ -250,7 +250,7 @@ output.directory/
 
 - **최신 확정 기준:** GUIDE, STOP, PATH의 상단/하단은 모두 **빨간 현재 위치 표시점 `red_marker.point`**의 화면 Y좌표에서 도면 높이의 고정 비율 또는 고정 px만큼 위아래로 이동하여 산정한다. ROI끼리 좌표를 참조하거나 먼저 검출된 시안색 선분을 ROI 경계로 사용하지 않는다. 위 2026-11-17 'GUIDE/STOP/PATH ROI 위치 재설정'에 기록된 **`stop_line_reference` 및 GUIDE 높이에 의존하는 STOP 상단 계산은 폐기**한다.
 - 공통 `canvas_bounds`는 영상 도면의 클리핑과 비율 크기 계산에만 사용한다. `GUIDE ROI`: 위 65%, 아래 4%, 좌우 반폭 도면 너비 18%. `STOP ROI`: 위 **45.5%**, 아래 10%, 좌우 반폭 18%. 이 45.5%는 이전 GUIDE 상방 높이 65%의 **약 70%에 해당하는 고정 크기**라는 뜻이며 실제 GUIDE ROI 좌표와 무관하다. `PATH ROI`: 위 45%, 아래 4px, 좌우 반폭 30%. 작은 도면에서 각 `min_*_px` 기준을 적용한다.
-- `map_validator/analysis/input_tool/local_stop_line.py`에서 `detect_stop_line_reference`를 삭제하고 `guide_roi`, `stop_reference` 인수와 연결된 계산을 제거한다. `local_guidance_line.py`에서도 `stop_line_y`, `stop_reference` 인수를 제거한다. `individual_capture.py`는 동일한 `point`와 `canvas_bounds`를 세 검출기에 각각 전달한다. JSON의 `stop_line_reference` 최상위 필드는 새 분석 결과에서 제거하며, 검사 목적 외부 원본 PNG와 이전 분석 이력은 보존한다.
+- `src/analysis/input_tool/local_stop_line.py`에서 `detect_stop_line_reference`를 삭제하고 `guide_roi`, `stop_reference` 인수와 연결된 계산을 제거한다. `local_guidance_line.py`에서도 `stop_line_y`, `stop_reference` 인수를 제거한다. `individual_capture.py`는 동일한 `point`와 `canvas_bounds`를 세 검출기에 각각 전달한다. JSON의 `stop_line_reference` 최상위 필드는 새 분석 결과에서 제거하며, 검사 목적 외부 원본 PNG와 이전 분석 이력은 보존한다.
 - 기존 S/G 및 A 공통 STOP ROI, U GUIDE, P PATH, C/W의 내부 후보 검출(`candidate_search_bounds`)은 유지한다. LINE ROI 테두리는 복구하지 않는다. 또한 정지선 검출의 선 길이 계산에서 이미지 크기 변수의 기존 불일치(`height,width` 미정의)를 `h,w`로 바로잡는다.
 - **검증 상태:** 원격 소스·호출 관계 정적 확인만 실시. Windows 현장 실행·자동 테스트 및 테스트 코드 추가는 요청받지 않아 수행하지 않았다.
 
@@ -339,3 +339,46 @@ output.directory/
 - I-I 내부 회전 분기만 최대 22px까지 검토(일반 14px 유지). 출발 접선이 연결을 향하고 대상 선형과 최소 35도 차이일 때만 분기 후보로 추가한다. 평행 차로 옆 이동은 제외한다. 탐색 시 추정 간격 두 개를 연속 통과하거나 105도를 넘는 역방향 전환을 제외한다.
 - 새 한계값은 현장 보정용이다. 전체 경로 개수나 특정 P/E 번호를 강제로 맞추지 않는다. 실제 연결 여부는 여전히 사람 검수 대상이다. TRACE/DEBUG 및 JSON에 연결/탈락 근거, INFO에 전체 요약을 기록한다. 원본 촬영/ROI/색상 검출 및 기존 JSON 보관 방식은 변경하지 않는다.
 - 회귀 테스트: 합성 이미지로 평행 차로, 회전 분기, 중간 선분 건너뛰기, 동일 P-E 대표 선택 및 역방향·미연결 케이스를 검증한다. 실제 업무 촬영 데이터는 저장소에 추가하지 않는다.
+
+
+## 현재 소스 구조 (2026-12-04)
+
+```text
+map_validator/                 # 저장소 루트
+├── main.py                    # GUI 실행 / --cli 명시 시 기존 CLI
+├── src/                       # UI 독립 기능
+│   ├── core/                  # 로깅, CLI
+│   ├── platform/              # Windows 창/COM
+│   ├── capture/               # WGC, 개별/단계별 촬영
+│   ├── analysis/
+│   │   ├── input_tool/        # 색상·차선·정지선·화살표·P-I-E
+│   │   └── roadview/          # 도로뷰 인식 및 점수
+│   ├── geometry/              # 공통 선형/도로 형상
+│   ├── comparison/            # 검수 항목별 비교
+│   ├── intersection/          # 도로 모델
+│   ├── review/                # 검수 단계 및 분석 조합/근거
+│   └── storage/               # 기록 조회/저장 분석
+├── ui/
+│   ├── screens/               # 메인 창 및 탭 조합
+│   ├── dialogs/               # 대화상자
+│   ├── widgets/               # 근거 이미지, 후보 레이어, 개별 검수 컨트롤
+│   ├── controllers/           # 작업 스레드, 선택 감시
+│   ├── resources/             # QSS 스타일
+│   └── run_ui.bat             # main.py 호출
+├── tests/                     # 기능별 unittest 패키지
+│   ├── analysis/
+│   ├── capture/
+│   ├── core/
+│   ├── review/
+│   ├── storage/
+│   └── ui/
+├── docs/
+├── assets/
+└── config.example.yaml
+```
+
+- 실행: 저장소 루트에서 `python main.py`. 기존 명시적 CLI는 `python main.py --cli ...`로 실행한다. STA 및 세션 로깅 설정은 main.py에서 UI/Win32 모듈 로딩 전에 적용한다.
+- 기능 모듈은 `src.*`, 화면 모듈은 `ui.*` 절대 import로 구분한다. UI는 src를 호출하고 src는 UI를 import하지 않는다. 기존 모듈 이름과 검출 알고리즘/저장 스키마는 유지한다. 메인 창 내부 탭 조합은 기존 동작을 보존한다.
+- 기존 결과 폴더, `config.yaml`, `assets/`, `logs/`는 이동하지 않는다. 색상 설정 JSON은 해당 검출 모듈 옆, QSS는 ui/resources에 둔다.
+- Windows에서 기존 대문자 UI 폴더가 남으면 Git의 대소문자 처리 영향을 받을 수 있다. 로컬 변경 및 config.yaml/결과를 먼저 보존하고 새 경로가 정상 체크아웃됐는지 확인한다.
+- 테스트 실행: `python -m unittest discover -s tests -t . -v`. 합성 이미지/임시 폴더 기반이며 WGC, 실제 업무 창 제어, AI 모델 다운로드는 테스트에서 수행하지 않는다. PyQt6 미설치 시 UI 위젯 import 테스트는 건너뛴다.
