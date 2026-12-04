@@ -473,6 +473,7 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision, *
     widths = {}
     width_samples = {}
     masks = {}
+    exact_masks = {}
     outline_cache = {}
     endpoint_lengths = {}
     extension_details = []
@@ -484,6 +485,16 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision, *
     endpoint_width_radius = float(rules.get("endpoint_width_radius_px",20))
     endpoint_width_min_samples = int(rules.get("endpoint_width_min_samples",3))
     endpoint_width_cache = {}
+    cap_cache = {}
+    outline_gap = float(rules.get("outline_join_gap_px",3))
+    outline_center_gap = float(rules.get("outline_join_center_gap_px",20))
+    outline_axis_cos = math.cos(math.radians(float(rules.get("outline_join_axis_angle_deg",45))))
+    outline_forward_cos = float(rules.get("outline_join_forward_cos",.35))
+    green_gap = float(rules.get("green_occlusion_max_gap_px",65))
+    green_coverage = float(rules.get("green_occlusion_min_coverage",.65))
+    green_min_pixels = int(rules.get("green_occlusion_min_pixels",3))
+    green_max_uncovered = int(rules.get("green_occlusion_max_uncovered_px",4))
+    green_rgb = np.asarray(rules.get("green_occlusion_rgb",[0,128,0]),dtype=np.uint8)
     short_gap = float(rules.get("short_join_gap_px",8))
     short_cos = float(rules.get("short_join_min_cos",.55))
     strong_cos = float(rules.get("short_join_strong_cos",.94))
@@ -529,6 +540,12 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision, *
                     rebuilt = extended
             mask,origin = rebuilt
             masks[cid] = rebuilt
+            # The route skeleton may include closing-filled pixels. Contact
+            # evidence must use only the original matching RGB pixels.
+            ox,oy = origin
+            mh,mw = mask.shape
+            exact_masks[cid] = (cv2.bitwise_and(mask,blue_color_mask(
+                image[oy:oy+mh,ox:ox+mw],MASK_NAMES[role])),origin)
             pixel_nodes,chains = _pixel_graph(mask,origin)
             if role in ("P","E"):
                 pixel_nodes,chains = _lane_spine(pixel_nodes,chains)
@@ -611,6 +628,113 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision, *
                 "source": "endpoint_local_median" if local else "candidate_global_fallback",
             }
         return endpoint_width_cache[nid]
+
+    def cap_pixels(cid, point, radius, tangent=None):
+        """Original colour pixels in a bounded endpoint neighbourhood.
+
+        A forward cap excludes the long lateral sides of a parallel lane.
+        One pixel behind the skeleton endpoint is allowed for raster rounding.
+        """
+        mask,(ox,oy) = exact_masks[cid]
+        px,py = point
+        x0 = max(0,int(math.floor(px-ox-radius)))
+        y0 = max(0,int(math.floor(py-oy-radius)))
+        x1 = min(mask.shape[1],int(math.ceil(px-ox+radius))+1)
+        y1 = min(mask.shape[0],int(math.ceil(py-oy+radius))+1)
+        if x1 <= x0 or y1 <= y0:
+            return np.empty((0,2),dtype=float)
+        ys,xs = np.nonzero(mask[y0:y1,x0:x1])
+        pts = np.column_stack((xs+x0+ox,ys+y0+oy)).astype(float)
+        delta = pts-np.asarray(point,dtype=float)
+        keep = np.sum(delta*delta,axis=1) <= radius*radius
+        if tangent is not None:
+            keep &= (delta @ tangent) >= -1.5
+        return pts[keep]
+
+    def endpoint_cap(nid):
+        if nid not in cap_cache:
+            node = nodes[nid]
+            radius = min(outline_center_gap,max(4.,endpoint_width(nid)["width_px"]*1.25))
+            cap_cache[nid] = cap_pixels(node["candidate_id"],node["point"],radius,outward.get(nid))
+        return cap_cache[nid]
+
+    def outline_distance(a_pixels,b_pixels):
+        """Minimum original pixel-centre separation; 1px/diagonal means contact."""
+        if not len(a_pixels) or not len(b_pixels):
+            return None
+        delta = a_pixels[:,None,:]-b_pixels[None,:,:]
+        d2 = np.sum(delta*delta,axis=2)
+        i,j = np.unravel_index(int(np.argmin(d2)),d2.shape)
+        return {"outline_pixel_distance_px":round(math.sqrt(float(d2[i,j])),3),
+                "outline_contact_points":[a_pixels[i].astype(int).tolist(),
+                                          b_pixels[j].astype(int).tolist()],
+                "outline_pixel_counts":[len(a_pixels),len(b_pixels)]}
+
+    def endpoint_outline_support(a,b,gap,ca,cb):
+        va,vb = outward.get(a),outward.get(b)
+        if (gap > outline_center_gap or va is None or vb is None or
+                ca is None or cb is None):
+            return None
+        axis = float(np.dot(va,-vb))
+        if axis < outline_axis_cos or min(ca,cb) < outline_forward_cos:
+            return None
+        wa,wb = endpoint_width(a)["width_px"],endpoint_width(b)["width_px"]
+        if gap > (wa+wb)/2+outline_gap+2:
+            return None
+        detail = outline_distance(endpoint_cap(a),endpoint_cap(b))
+        if detail is None or detail["outline_pixel_distance_px"] > outline_gap:
+            return None
+        detail["axis_continuation_cos"] = round(axis,3)
+        detail["connection_evidence"] = ("outline_contact" if
+            detail["outline_pixel_distance_px"] <= math.sqrt(2)+.001 else "outline_near")
+        return detail
+
+    def exact_contains(cid,points):
+        mask,(ox,oy) = exact_masks[cid]
+        xx,yy = points[:,0]-ox,points[:,1]-oy
+        valid = (xx>=0)&(yy>=0)&(xx<mask.shape[1])&(yy<mask.shape[0])
+        result = np.zeros(len(points),dtype=bool)
+        result[valid] = mask[yy[valid],xx[valid]] != 0
+        return result
+
+    def green_occlusion_support(a,b,gap,ca,cb):
+        """Green is only evidence for an occluded gap, never a graph edge/candidate."""
+        va,vb = outward.get(a),outward.get(b)
+        if (not 0 < gap <= green_gap or va is None or vb is None or
+                ca is None or cb is None or min(ca,cb) < cos_limit or
+                float(np.dot(va,-vb)) < parallel_cos):
+            return None
+        pa,pb = (np.asarray(nodes[n]["point"],dtype=float) for n in (a,b))
+        pts = np.rint(pa+np.linspace(0,1,max(3,math.ceil(gap)+1))[:,None]*(pb-pa)).astype(int)
+        # Keep the sequence ordered and remove only consecutive raster duplicates.
+        pts = pts[np.r_[True,np.any(np.diff(pts,axis=0)!=0,axis=1)]]
+        ca_id,cb_id = (nodes[n]["candidate_id"] for n in (a,b))
+        aa,bb = exact_contains(ca_id,pts),exact_contains(cb_id,pts)
+        if not aa[0] or not bb[-1]:
+            return None
+        first = 0
+        while first < len(pts) and aa[first]:
+            first += 1
+        last = len(pts)-1
+        while last >= 0 and bb[last]:
+            last -= 1
+        if first > last:
+            return None
+        middle = pts[first:last+1]
+        if np.any(aa[first:last+1] | bb[first:last+1]):
+            return None
+        hits = np.all(image[middle[:,1],middle[:,0]] == green_rgb[::-1],axis=1)
+        count = int(hits.sum())
+        coverage = float(hits.mean())
+        longest = run = 0
+        for hit in hits:
+            run = 0 if hit else run+1
+            longest = max(longest,run)
+        if count < green_min_pixels or coverage < green_coverage or longest > green_max_uncovered:
+            return None
+        return {"connection_evidence":"green_occlusion","green_rgb":green_rgb.tolist(),
+                "green_samples":count,"gap_samples":len(middle),
+                "green_coverage":round(coverage,3),"max_uncovered_samples":longest}
 
     def reject(kind, reason, a, target, gap, ca=None, cb=None, *, detail=None):
         key = kind+"_"+reason
@@ -735,7 +859,12 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision, *
             delta = (np.asarray(pb,dtype=float)-pa)/gap
             ca = float(np.dot(va,delta)) if va is not None else None
             cb = float(np.dot(vb,-delta)) if vb is not None else None
-        if gap > limit:
+        # Prefer measured cap contact, then actual green occlusion; ordinary
+        # centreline geometry remains the fallback when evidence is absent.
+        evidence = endpoint_outline_support(a,b,gap,ca,cb)
+        if evidence is None:
+            evidence = green_occlusion_support(a,b,gap,ca,cb)
+        if gap > limit and not (evidence and evidence["connection_evidence"] == "green_occlusion"):
             support = approach_arrow_support(a,b,gap,ca,cb) if kind == "P_I" else None
             if support is None:
                 reject(kind,"distance",a,nb,gap,ca,cb)
@@ -751,7 +880,7 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision, *
                         and (ca is None or ca >= 0))
         short_join = (0 < gap <= short_gap and ca is not None and cb is not None
                       and min(ca,cb) >= short_cos and max(ca,cb) >= strong_cos)
-        if gap and not (short_orange or short_join or
+        if gap and not (evidence or short_orange or short_join or
                         (ca is not None and cb is not None and min(ca,cb) >= cos_limit)):
             reject(kind,"tangent",a,nb,gap,ca,cb)
             return
@@ -771,7 +900,8 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision, *
                 "endpoint_width_radius_px": endpoint_width_radius,
             }
             if lateral > lateral_limit:
-                reject(kind,"parallel_lane_offset",a,nb,gap,ca,cb,detail=width_detail)
+                reject(kind,"parallel_lane_offset",a,nb,gap,ca,cb,
+                       detail={**(evidence or {}),**width_detail})
                 APP_LOG.log(TRACE,"[ROUTE_WIDTH_JOIN] revision=%s rejected %s -> %s detail=%s",
                             revision,na["candidate_id"],nb["candidate_id"],width_detail)
                 return
@@ -781,9 +911,14 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision, *
             APP_LOG.log(TRACE,"[ROUTE_ANALYSIS] rejected bypass %s -> %s via %s",
                         na["candidate_id"],nb["candidate_id"],skipped)
             return
-        register(a,b,kind,"short_orange_tangent_review" if short_orange
+        register(a,b,kind,evidence["connection_evidence"]+"_review" if evidence
+                 else "short_orange_tangent_review" if short_orange
                  else "short_endpoint_review" if short_join and min(ca,cb)<cos_limit
                  else "endpoint_to_endpoint",ca,cb)
+        if evidence is not None:
+            links[-1].update(evidence)
+            APP_LOG.log(TRACE,"[ROUTE_REGION_JOIN] revision=%s accepted %s -> %s evidence=%s",
+                        revision,na["candidate_id"],nb["candidate_id"],evidence)
         if width_detail is not None:
             links[-1].update(width_detail)
             APP_LOG.log(TRACE,"[ROUTE_WIDTH_JOIN] revision=%s accepted %s -> %s detail=%s",
@@ -839,7 +974,14 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision, *
                         continue
                 cosine = (float(np.dot(tangent,(pts[idx]-origin)/gap))
                           if tangent is not None and gap else None)
-                if gap and (cosine is None or cosine < cos_limit):
+                evidence = None
+                if (gap <= outline_center_gap and cosine is not None and
+                        cosine >= outline_forward_cos):
+                    radius = min(outline_center_gap,max(4.,widths[cid]*1.25))
+                    detail = outline_distance(endpoint_cap(nid),cap_pixels(cid,target["point"],radius))
+                    if detail is not None and detail["outline_pixel_distance_px"] <= outline_gap:
+                        evidence = {**detail,"connection_evidence":"outline_interior"}
+                if gap and (cosine is None or (cosine < cos_limit and evidence is None)):
                     reject(kind,"interior_tangent",nid,target,gap,cosine)
                     continue
                 # A branch must approach the receiving orange stroke at an
@@ -854,7 +996,7 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision, *
                 if intervening_orange(node["point"],target["point"],{cid,node["candidate_id"]}):
                     reject(kind,"interior_intervening_orange",nid,target,gap,cosine)
                     continue
-                proposals[edge["edge_id"]].append((idx,nid,kind,cosine))
+                proposals[edge["edge_id"]].append((idx,nid,kind,cosine,evidence))
 
     for eid,attachments in sorted(proposals.items()):
         edge = edges[eid]
@@ -863,7 +1005,7 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision, *
         adj[b] = [item for item in adj[b] if item[0] != eid]
         edge["superseded"] = True
         split = {}
-        for idx,_,_,_ in attachments:
+        for idx,_,_,_,_ in attachments:
             if idx not in split:
                 node_id = len(nodes)
                 split[idx] = node_id
@@ -875,12 +1017,15 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision, *
             add_edge(prev_node,node_id,edge["points"][prev_idx:idx+1],"I",edge["candidate_id"])
             prev_idx,prev_node = idx,node_id
         add_edge(prev_node,b,edge["points"][prev_idx:],"I",edge["candidate_id"])
-        for idx,nid,kind,cosine in attachments:
+        for idx,nid,kind,cosine,evidence in attachments:
             target = split[idx]
             if kind == "I_E":
                 register(target,nid,kind,"endpoint_to_interior",None,cosine)
             else:
                 register(nid,target,kind,"endpoint_to_interior",cosine,None)
+            if evidence is not None:
+                links[-1].update(evidence)
+                APP_LOG.log(TRACE,"[ROUTE_REGION_JOIN] revision=%s accepted interior evidence=%s",revision,links[-1])
 
     def route_outlines(parts):
         # Assign pixels of a branched I component to the selected graph
@@ -1082,7 +1227,7 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision, *
     if truncated_count or issues:
         APP_LOG.warning("[ROUTE_ANALYSIS] revision=%s truncated_approaches=%d geometry_issues=%d",
                         revision,truncated_count,len(issues))
-    return {"method":"skeleton_guarded_unique_entry_exit_v7","rules":rules,
+    return {"method":"region_supported_unique_entry_exit_v8","rules":rules,
             "status":"candidate_needs_review" if all_routes else "insufficient_evidence",
             "route_count":len(all_routes),
             "connected_count":sum(r["status"]=="connected_candidate" for r in all_routes),
@@ -1097,4 +1242,4 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision, *
             "rejected_traversal_counts":dict(rejected_traversal),
             "geometry_issues":issues,"component_extensions":extension_details,
             "limitations":["2d_crossings_not_proven_connections","interior_links_are_hypotheses",
-                           "orange_candidate_roi_limits","visible_extent_only","p_e_spine_longest_geodesic","p_fragments_bridged_only_at_detected_arrows","extended_p_i_joins_require_arrow_evidence","other_p_e_gaps_not_bridged","same_entry_exit_representative_is_heuristic","branch_interior_geometry_requires_review"]}
+                           "orange_candidate_roi_limits","visible_extent_only","p_e_spine_longest_geodesic","p_fragments_bridged_only_at_detected_arrows","extended_p_i_joins_require_occlusion_evidence","other_p_e_gaps_not_bridged","same_entry_exit_representative_is_heuristic","branch_interior_geometry_requires_review","outline_and_green_occlusion_connections_require_review"]}
