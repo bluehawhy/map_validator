@@ -36,6 +36,9 @@ class Drawing:
             "bbox": [x, y, x+w, y+h],
             "contours": [c.reshape(-1, 2).tolist() for c in contours],
             "width_analysis": {"width_median_px": 9.0},
+            "connected_pixels": int(np.count_nonzero(mask)),
+            "original_color_pixels": int(np.count_nonzero(mask)),
+            "color_rgb": list(self.colors[names[role]]["rgb"]),
         })
 
     def finding(self, role):
