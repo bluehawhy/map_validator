@@ -14,10 +14,10 @@ py -m venv .venv
 python -m pip install -r requirements-ui.txt
 # AI 분석 시에만 추가 설치
 python -m pip install -r requirements-ai.txt
-python -m UI
+python main.py
 ```
 
-`python -m UI` 실행 시에는 PyQt6·pywinauto를 불러오기 전에 메인 스레드 COM 모드를 STA로 지정합니다. 이는 COM 모드 충돌 시 MTA에서 STA로 재시도하는 경고의 원인을 줄이며, 경고 메시지 자체를 숨기지는 않습니다. pywinauto 버전에 따라 명시된 COM 설정을 안내하는 별도 메시지는 나올 수 있습니다.
+`python main.py` 실행 시에는 PyQt6·pywinauto를 불러오기 전에 메인 스레드 COM 모드를 STA로 지정합니다. 이는 COM 모드 충돌 시 MTA에서 STA로 재시도하는 경고의 원인을 줄이며, 경고 메시지 자체를 숨기지는 않습니다. pywinauto 버전에 따라 명시된 COM 설정을 안내하는 별도 메시지는 나올 수 있습니다.
 
 기존 설치 환경에서 업데이트할 때도 **`python -m pip install -r requirements-ui.txt`를 다시 실행**해 주세요. 입력도구와 로드뷰 모두 `windows-capture>=2.0.1`을 통한 WGC(Windows Graphics Capture)로 촬영합니다.
 
@@ -32,9 +32,9 @@ python -m UI
 예시 (파일명·줄번호는 실제 발생 위치에 따라 달라집니다):
 
 ```text
-INFO | 2026-11-04 10:55:40.123 | UI/app.py:563 | 시작: analyze / Polygon 480706169- Link 98
+INFO | 2026-11-04 10:55:40.123 | ui/screens/main_window.py:563 | 시작: analyze / Polygon 480706169- Link 98
 WARNING | 2026-11-04 10:55:40.456 | pywinauto/__init__.py:71 | UserWarning: Apply externally defined coinit_flags: 2
-ERROR | 2026-11-04 10:55:40.789 | map_validator/windows.py:142 | 작업 오류: zoom label was not exposed through Windows UI Automation | traceback: ...
+ERROR | 2026-11-04 10:55:40.789 | src/platform/windows.py:142 | 작업 오류: zoom label was not exposed through Windows UI Automation | traceback: ...
 ```
 
 - UI의 **작업 로그** 영역과 콘솔은 동일 형식으로 개발 DEBUG 이상/출시 INFO 이상을 보여줍니다. TRACE는 세션 로그 파일에만 기록합니다. UI는 최근 1,000개 문서 블록을 보존하며 **로그 복사**는 표시된 로그를 복사하고, **로그 폴더**는 전체 세션 로그 파일 위치를 엽니다. [로그 정책](ARCHITECTURE.md#로그-레벨-및-출시-정책)
@@ -306,7 +306,7 @@ AI와 Windows 제어 로직은 UI 스레드를 막지 않도록 분리합니다.
 
 ## 2026-11-17 색상 고정 유도선 연결 집합 및 차량 기준 GUIDE ROI
 
-- 현장 이미지의 대표 색상 **초록 RGB(0,128,0), 주황 RGB(255,128,0), 진파랑 RGB(0,0,255)**을 `map_validator/analysis/input_tool/color_ranges.json.guide_lines`에 고정 정의한다. OpenCV WGC BGR 이미지에서 RGB 순서를 변환해 픽셀을 찾으며, 채널별 허용 오차는 초깃값 24다. 시안 RGB(0,128,255)와 진파랑은 구분한다.
+- 현장 이미지의 대표 색상 **초록 RGB(0,128,0), 주황 RGB(255,128,0), 진파랑 RGB(0,0,255)**을 `src/analysis/input_tool/color_ranges.json.guide_lines`에 고정 정의한다. OpenCV WGC BGR 이미지에서 RGB 순서를 변환해 픽셀을 찾으며, 채널별 허용 오차는 초깃값 24다. 시안 RGB(0,128,255)와 진파랑은 구분한다.
 - 유도선은 곡선/분기가 있을 수 있으므로 직선 Hough 기울기로 합치지 않는다. **색상별 마스크 → 3×3 작은 공백 메움 → 8방향 연결 요소**로 같은 색상의 이어진 픽셀 집합을 탐색해 `U1, U2…` 검수 후보로 기록한다. 초기 최소 연결 픽셀 30, 최소 외곽 장변 25px 기준이다. 서로 다른 색상은 교차해도 하나로 병합하지 않는다. 실제 유도선이나 주행 경로의 확정은 하지 않는다.
 - **차량 현재 위치의 빨간 표시점 기준 유도선 전용 ROI**를 정지선 ROI와 별도 산출한다. 좌우 반폭: 이미지 너비 34%(최소 55px). 위쪽: 현재 위치−이미지 높이 34%(최소 45px), 단 **HDL View 하단으로 정해진 정지선 ROI 위쪽보다 6px 아래**까지만 허용. 아래쪽: 현재 위치+이미지 높이 24%(최소 35px), 정지선 ROI 하단을 넘지 않음. 수치는 `guide_lines.roi` JSON에서 조정한다.
 - 근거 이미지에 기존 주황 `STOP ROI`와 구분되는 **자주색 `GUIDE ROI` 2px 사각형 테두리/라벨**을 마지막 렌더링 단계에 표시한다. U 그룹의 외곽 윤곽·대표점·번호를 표시하고, `checks.guidance_lines` JSON에 ROI, RGB 색상, 연결 그룹 중심·외곽·연결 픽셀수·색상별 집계·설정을 보존한다.
@@ -349,7 +349,7 @@ AI와 Windows 제어 로직은 UI 스레드를 막지 않도록 분리합니다.
 
 - **최신 확정 기준:** GUIDE, STOP, PATH의 상단/하단은 모두 **빨간 현재 위치 표시점 `red_marker.point`**의 화면 Y좌표에서 도면 높이의 고정 비율 또는 고정 px만큼 위아래로 이동하여 산정한다. ROI끼리 좌표를 참조하거나 먼저 검출된 시안색 선분을 ROI 경계로 사용하지 않는다. 위 2026-11-17 'GUIDE/STOP/PATH ROI 위치 재설정'에 기록된 **`stop_line_reference` 및 GUIDE 높이에 의존하는 STOP 상단 계산은 폐기**한다.
 - 공통 `canvas_bounds`는 영상 도면의 클리핑과 비율 크기 계산에만 사용한다. `GUIDE ROI`: 위 65%, 아래 4%, 좌우 반폭 도면 너비 18%. `STOP ROI`: 위 **45.5%**, 아래 10%, 좌우 반폭 18%. 이 45.5%는 이전 GUIDE 상방 높이 65%의 **약 70%에 해당하는 고정 크기**라는 뜻이며 실제 GUIDE ROI 좌표와 무관하다. `PATH ROI`: 위 45%, 아래 4px, 좌우 반폭 30%. 작은 도면에서 각 `min_*_px` 기준을 적용한다.
-- `map_validator/analysis/input_tool/local_stop_line.py`에서 `detect_stop_line_reference`를 삭제하고 `guide_roi`, `stop_reference` 인수와 연결된 계산을 제거한다. `local_guidance_line.py`에서도 `stop_line_y`, `stop_reference` 인수를 제거한다. `individual_capture.py`는 동일한 `point`와 `canvas_bounds`를 세 검출기에 각각 전달한다. JSON의 `stop_line_reference` 최상위 필드는 새 분석 결과에서 제거하며, 검사 목적 외부 원본 PNG와 이전 분석 이력은 보존한다.
+- `src/analysis/input_tool/local_stop_line.py`에서 `detect_stop_line_reference`를 삭제하고 `guide_roi`, `stop_reference` 인수와 연결된 계산을 제거한다. `local_guidance_line.py`에서도 `stop_line_y`, `stop_reference` 인수를 제거한다. `individual_capture.py`는 동일한 `point`와 `canvas_bounds`를 세 검출기에 각각 전달한다. JSON의 `stop_line_reference` 최상위 필드는 새 분석 결과에서 제거하며, 검사 목적 외부 원본 PNG와 이전 분석 이력은 보존한다.
 - 기존 S/G 및 A 공통 STOP ROI, U GUIDE, P PATH, C/W의 내부 후보 검출(`candidate_search_bounds`)은 유지한다. LINE ROI 테두리는 복구하지 않는다. 또한 정지선 검출의 선 길이 계산에서 이미지 크기 변수의 기존 불일치(`height,width` 미정의)를 `h,w`로 바로잡는다.
 - **검증 상태:** 원격 소스·호출 관계 정적 확인만 실시. Windows 현장 실행·자동 테스트 및 테스트 코드 추가는 요청받지 않아 수행하지 않았다.
 
@@ -373,7 +373,7 @@ AI와 Windows 제어 로직은 UI 스레드를 막지 않도록 분리합니다.
 
 ## 2026-11-18 정지선 후보 라벨 경계 변수 오류 수정
 
-- `map_validator/analysis/input_tool/local_stop_line.py`의 개별 촬영 정지선 후보 S/G 라벨 표시 과정에서 미정의 `width`, `height` 참조로 `NameError`가 발생하여 이후 중앙선 1차·2차 분석이 실행되지 못하는 문제를 수정한다.
+- `src/analysis/input_tool/local_stop_line.py`의 개별 촬영 정지선 후보 S/G 라벨 표시 과정에서 미정의 `width`, `height` 참조로 `NameError`가 발생하여 이후 중앙선 1차·2차 분석이 실행되지 못하는 문제를 수정한다.
 - 함수 상단에서 선언한 이미지 크기 `h, w`를 S/G 라벨 경계 계산에서도 동일하게 사용한다. ROI, 검출 임계값, 후보 그룹화, 원본 PNG 및 다른 검출기 동작은 변경하지 않는다.
 - 오류로 기존 분석 JSON과 근거 이미지가 남아 있었을 수 있다. 최신 코드를 받아 같은 촬영본의 **입력 선형 분석**을 다시 실행하면 새 결과로 갱신된다.
 - Windows 현장 실행 및 자동 테스트는 요청되지 않아 진행하지 않았다.
@@ -486,3 +486,8 @@ AI와 Windows 제어 로직은 UI 스레드를 막지 않도록 분리합니다.
 - I-I 내부 회전 분기만 최대 22px까지 검토(일반 14px 유지). 출발 접선이 연결을 향하고 대상 선형과 최소 35도 차이일 때만 분기 후보로 추가한다. 평행 차로 옆 이동은 제외한다. 탐색 시 추정 간격 두 개를 연속 통과하거나 105도를 넘는 역방향 전환을 제외한다.
 - 새 한계값은 현장 보정용이다. 전체 경로 개수나 특정 P/E 번호를 강제로 맞추지 않는다. 실제 연결 여부는 여전히 사람 검수 대상이다. TRACE/DEBUG 및 JSON에 연결/탈락 근거, INFO에 전체 요약을 기록한다. 원본 촬영/ROI/색상 검출 및 기존 JSON 보관 방식은 변경하지 않는다.
 - 회귀 테스트: 합성 이미지로 평행 차로, 회전 분기, 중간 선분 건너뛰기, 동일 P-E 대표 선택 및 역방향·미연결 케이스를 검증한다. 실제 업무 촬영 데이터는 저장소에 추가하지 않는다.
+
+
+## 2026-12-04 소스 디렉터리 재구성
+
+기능은 src, UI는 ui, 실행 진입점은 main.py, 테스트는 tests 하위 기능별 패키지로 정리한다. 이 변경은 분석 기준/검수 결과/촬영 및 저장 스키마 변경이 아니다. [현재 구조](ARCHITECTURE.md#현재-소스-구조-2026-12-04)를 따른다. 기존 촬영·분석 데이터는 유지한다.

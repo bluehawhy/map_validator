@@ -49,11 +49,11 @@
 
 ## 구현 위치
 
-- `map_validator/line_geometry.py`: 입력툴 색상 선형 추출, 좌우 회전각 추정, 후보 비교
-- `map_validator/road_shape.py`: 로드뷰 도로 마스크의 중심 경로 추정
-- `map_validator/saved_analysis.py`: 같은 검수 ID의 원본 사진 연결, 결과 이미지와 JSON 저장
-- `UI/worker.py`: 기존 저장 사진 기반 분석 작업 실행
-- `UI/app.py`: 사용자에게 선형 대조 결과 표시
+- `src/geometry/line_geometry.py`: 입력툴 색상 선형 추출, 좌우 회전각 추정, 후보 비교
+- `src/geometry/road_shape.py`: 로드뷰 도로 마스크의 중심 경로 추정
+- `src/storage/saved_analysis.py`: 같은 검수 ID의 원본 사진 연결, 결과 이미지와 JSON 저장
+- `ui/controllers/worker.py`: 기존 저장 사진 기반 분석 작업 실행
+- `ui/screens/main_window.py`: 사용자에게 선형 대조 결과 표시
 
 색상 감지는 화면 테마, 확대/축소, 도면 선색 변경에 영향을 받습니다. 실무 사진을 공개 저장소에 업로드하지 말고, 인식 결과에 의문이 있으면 원본과 표시 이미지를 함께 비교하세요.
 

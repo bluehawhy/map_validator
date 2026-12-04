@@ -34,3 +34,8 @@
 - [ ] 실제 작업 결과 및 미검증 내용 투명하게 보고
 
 지침 세부사항: [docs/PROJECT_GUIDELINES.md](docs/PROJECT_GUIDELINES.md).
+
+
+## 소스 구조 규칙
+
+- GUI/CLI 실행 진입점은 루트 `main.py`. 기능 코드는 `src/`, UI는 `ui/screens`, `ui/dialogs`, `ui/widgets`, `ui/controllers`, `ui/resources`로 분리한다. 테스트는 `tests/` 하위 기능별 패키지에 둔다. src는 ui에 의존하지 않는다. 테스트 작성/실행 및 커밋 범위는 위 지침을 유지한다.

@@ -38,10 +38,10 @@ Python 3.11이 꼭 필요한 것은 아닙니다. 설치된 호환 버전으로 
 
 ## 제어 UI
 
-`UI/`에 별도 PyQt6 제어창이 있습니다. `nv_c_test` 스타일을 참고한 작은 반투명 창에서 검수 ID, 창 제목, 저장 경로 등을 설정합니다.
+`ui/`에 별도 PyQt6 제어창이 있습니다. `nv_c_test` 스타일을 참고한 작은 반투명 창에서 검수 ID, 창 제목, 저장 경로 등을 설정합니다.
 
 ```powershell
-python -m UI
+python main.py
 ```
 
 또는 `UI\run_ui.bat`을 실행합니다. UI에는 **진입 전 촬영 / 진입 후 좌 촬영 / 진입 후 직 촬영 / 진입 후 우 촬영**, **촬영본 분석 / 분석 중지**가 있습니다. 네 방향 모두 사용자가 화면을 직접 맞춘 뒤 촬영하며 **도로가 없어도 사진을 남깁니다**. 사진은 `captures/<stage>/`, 이력은 `staged_capture.json`, 분석 결과는 `staged_analysis.json`과 `overlays/`에 저장됩니다. 기존 원본과 `result.json`은 보존합니다. AI 기능 사용 시 `requirements-ai.txt` 설치가 필요합니다. 자세한 내용은 [UI 안내](docs/UI.md)를 참고하세요.
@@ -63,14 +63,14 @@ python -m UI
 
 ```powershell
 # 이미 로드뷰가 열린 상태에서 캡처
-python -m map_validator --case-id sample001 --no-ai
+python main.py --cli --case-id sample001 --no-ai
 
 # 이동 없이 좌·우 후보 분석
-python -m map_validator --case-id sample001
+python main.py --cli --case-id sample001
 
 # W로 3회 전진하거나 S로 2회 후진하며 기록
-python -m map_validator --case-id sample001 --move forward --steps 3
-python -m map_validator --case-id sample001 --move backward --steps 2
+python main.py --cli --case-id sample001 --move forward --steps 3
+python main.py --cli --case-id sample001 --move backward --steps 2
 ```
 
 결과는 `results/<case-id>/`에 캡처 PNG, 분석 오버레이, JSON 보고서로 저장됩니다. `possible`은 도로 영역 후보가 보인다는 뜻일 뿐 좌·우회전 차로의 존재를 확정하지 않습니다. 후보가 검출되지 않아도 도로가 없다는 뜻은 아닙니다. 모든 결과에 사람 검수가 필요합니다.
@@ -106,7 +106,7 @@ PowerShell 예시:
 
 ```powershell
 $env:MAP_VALIDATOR_LOG_LEVEL = "INFO"
-python -m UI
+python main.py
 ```
 
 개발 시 `TRACE`(상세 파일) 또는 `DEBUG`(진단 요약)를 지정할 수 있습니다. TRACE는 UI/콘솔에 표시하지 않으며 작업 로그 화면은 최근 1,000개 블록을 유지합니다. 전체 파일은 로그 폴더에서 확인하세요. [로그 정책](docs/ARCHITECTURE.md#로그-레벨-및-출시-정책)
@@ -121,3 +121,10 @@ python -m unittest discover -s tests -v
 ```
 
 검증 범위: P-E 고유 ID, 평행 차로 오연결 방지, 중간 분기 및 진출 연결, 관측 선분 건너뛰기 금지, 미완성 경로, 역방향 전환, 노면 화살표 가림 병합.
+
+
+## 소스 및 테스트 구조
+
+`main.py`가 실행 진입점이며, 기능 코드는 `src/`, 화면/위젯/컨트롤러는 `ui/`, 테스트는 `tests/` 하위 기능별 폴더에 배치합니다. [전체 구조](docs/ARCHITECTURE.md#현재-소스-구조-2026-12-04)
+
+기존 경로 테스트 8개와 색상, 로그, 구조/import, 검수 비교, 파일 이력, UI 위젯 import 테스트를 포함합니다. 저장소 루트에서 `python -m unittest discover -s tests -v`로 실행합니다. 테스트 코드 작성과 실행은 별도 요청 범위에 따릅니다. 기존 Windows 촬영/분석 결과는 그대로 보존합니다.

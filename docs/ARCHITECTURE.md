@@ -19,10 +19,10 @@
 
 ## 모듈 경계
 
-- `map_validator/windows.py`: Windows 창 검색·활성화, 템플릿 버튼 클릭, W/S 입력, 캡처.
-- `map_validator/road_analysis.py`: SegFormer 도로 영역 분할, 좌·우 후보 ROI와 오버레이 산출.
-- `map_validator/cli.py`: 옵션 해석, 작업 순서 실행, 이미지 및 JSON 저장.
-- `UI/`: PyQt6 제어창, 설정 입력, 백그라운드 실행, 상태·로그 표시. 핵심 자동화 로직은 `map_validator/`를 호출한다.
+- `src/platform/windows.py`: Windows 창 검색·활성화, 템플릿 버튼 클릭, W/S 입력, 캡처.
+- `src/analysis/roadview/road_analysis.py`: SegFormer 도로 영역 분할, 좌·우 후보 ROI와 오버레이 산출.
+- `src/core/cli.py`: 옵션 해석, 작업 순서 실행, 이미지 및 JSON 저장.
+- `ui/`: PyQt6 제어창, 설정 입력, 백그라운드 실행, 상태·로그 표시. 핵심 자동화 로직은 `src/`를 호출한다.
 - `docs/`: 컨셉, 요구사항, 구조, 조작 및 개발 계획.
 
 UI와 CLI는 가능한 한 같은 핵심 모듈을 호출한다. UI 전용 코드를 분석 엔진에 넣지 않는다.
@@ -74,3 +74,46 @@ UI와 CLI는 가능한 한 같은 핵심 모듈을 호출한다. UI 전용 코�
 - TRACE는 파일 전용이며 콘솔 및 UI는 최소 DEBUG(출시 INFO). UI는 최근 1,000개 문서 블록만 보존하고 전체 세션 파일은 기존 실행별 이름으로 유지한다. 로그 복사는 화면에 남은 내용만 복사하며 전체 로그는 로그 폴더에서 확인한다.
 - 레벨은 로그 출력에만 적용한다. 분석 결과 JSON, 원본 PNG, 후보 정보 및 검수 결과는 그대로 저장한다. 후보별 RGB/굵기 로그 문자열 변환은 TRACE일 때만 수행한다.
 - 후보 RGB 진단 실패는 분석당 WARNING 집계와 DEBUG 상세 예외로 분리한다. 자동 선택 조회의 일시 실패는 DEBUG, 수동/촬영 직전 조회 실패는 WARNING으로 남긴다. 개별 후보 탈락은 정상 분석 과정이므로 WARNING/ERROR가 아니다.
+
+
+## 현재 소스 구조 (2026-12-04)
+
+```text
+map_validator/                 # 저장소 루트
+├── main.py                    # GUI 실행 / --cli 명시 시 기존 CLI
+├── src/                       # UI 독립 기능
+│   ├── core/                  # 로깅, CLI
+│   ├── platform/              # Windows 창/COM
+│   ├── capture/               # WGC, 개별/단계별 촬영
+│   ├── analysis/
+│   │   ├── input_tool/        # 색상·차선·정지선·화살표·P-I-E
+│   │   └── roadview/          # 도로뷰 인식 및 점수
+│   ├── geometry/              # 공통 선형/도로 형상
+│   ├── comparison/            # 검수 항목별 비교
+│   ├── intersection/          # 도로 모델
+│   ├── review/                # 검수 단계 및 분석 조합/근거
+│   └── storage/               # 기록 조회/저장 분석
+├── ui/
+│   ├── screens/               # 메인 창 및 탭 조합
+│   ├── dialogs/               # 대화상자
+│   ├── widgets/               # 근거 이미지, 후보 레이어, 개별 검수 컨트롤
+│   ├── controllers/           # 작업 스레드, 선택 감시
+│   ├── resources/             # QSS 스타일
+│   └── run_ui.bat             # main.py 호출
+├── tests/                     # 기능별 unittest 패키지
+│   ├── analysis/
+│   ├── capture/
+│   ├── core/
+│   ├── review/
+│   ├── storage/
+│   └── ui/
+├── docs/
+├── assets/
+└── config.example.yaml
+```
+
+- 실행: 저장소 루트에서 `python main.py`. 기존 명시적 CLI는 `python main.py --cli ...`로 실행한다. STA 및 세션 로깅 설정은 main.py에서 UI/Win32 모듈 로딩 전에 적용한다.
+- 기능 모듈은 `src.*`, 화면 모듈은 `ui.*` 절대 import로 구분한다. UI는 src를 호출하고 src는 UI를 import하지 않는다. 기존 모듈 이름과 검출 알고리즘/저장 스키마는 유지한다. 메인 창 내부 탭 조합은 기존 동작을 보존한다.
+- 기존 결과 폴더, `config.yaml`, `assets/`, `logs/`는 이동하지 않는다. 색상 설정 JSON은 해당 검출 모듈 옆, QSS는 ui/resources에 둔다.
+- Windows에서 기존 대문자 UI 폴더가 남으면 Git의 대소문자 처리 영향을 받을 수 있다. 로컬 변경 및 config.yaml/결과를 먼저 보존하고 새 경로가 정상 체크아웃됐는지 확인한다.
+- 테스트 실행: `python -m unittest discover -s tests -v`. 합성 이미지/임시 폴더 기반이며 WGC, 실제 업무 창 제어, AI 모델 다운로드는 테스트에서 수행하지 않는다. PyQt6 미설치 시 UI 위젯 import 테스트는 건너뛴다.
