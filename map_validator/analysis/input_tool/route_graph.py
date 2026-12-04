@@ -394,119 +394,67 @@ def merge_arrow_occluded_approaches(image, approach, arrows, revision):
 
 
 def _route_geometry(route):
-    """Compare the intersection and inferred joins, not the long shared lanes."""
-    samples = []
-    orange_edges = {}
-    gap_length = 0.0
+    """Measure evidence without counting long shared P/E lanes."""
+    orange_length = gap_length = 0.0
     gap_count = 0
     for part in route["parts"]:
         if part["role"] not in ("I", "gap"):
             continue
-        points = np.asarray(part["points"], dtype=np.float64)
-        if len(points) == 0:
-            continue
-        length = 0.0
-        samples.append(points[:1])
-        for a,b in zip(points, points[1:]):
-            d = float(np.linalg.norm(b-a))
-            length += d
-            # Sample the inferred straight joins too, at no more than 1px spacing.
-            steps = max(1, math.ceil(d))
-            samples.append(a+(b-a)*np.arange(1,steps+1)[:,None]/steps)
+        length = sum(_distance(a,b) for a,b in zip(part["points"],part["points"][1:]))
         if part["role"] == "I":
-            orange_edges[part["edge_id"]] = length
+            orange_length += length
         else:
             gap_length += length
             gap_count += 1
-    return {
-        "samples": np.unique(np.concatenate(samples,axis=0),axis=0)
-                   if samples else np.empty((0,2),dtype=np.float64),
-        "orange_edges": orange_edges,
-        "orange_length": sum(orange_edges.values()),
-        "gap_length": gap_length,
-        "gap_count": gap_count,
-    }
+    return {"orange_length":orange_length,"gap_length":gap_length,"gap_count":gap_count}
 
 
-def _directed_max_distance(a,b):
-    """Symmetric comparison uses both directed nearest-sample maxima."""
-    if len(a) == 0 or len(b) == 0:
-        return float("inf")
-    maximum = 0.0
-    # Chunk both sides to bound temporary memory for long intersection paths.
-    for i in range(0,len(a),128):
-        block = a[i:i+128]
-        nearest = np.full(len(block),np.inf)
-        for j in range(0,len(b),512):
-            delta = block[:,None,:]-b[None,j:j+512,:]
-            squared = np.sum(delta*delta,axis=2)
-            nearest = np.minimum(nearest,squared.min(axis=1))
-        maximum = max(maximum,float(nearest.max()))
-    return math.sqrt(maximum)
+def _deduplicate_routes(routes, rules):
+    """One public route per P/E pair; keep alternative geometry for audit.
 
-
-def _deduplicate_routes(routes,rules):
-    """Keep distinct physical routes, suppress only near-identical alternatives.
-
-    Route IDs are assigned after this pass. The raw candidates and comparison
-    evidence of suppressed paths remain available for review in the result JSON.
+    Different paths to the same exit are not separate route identities.
+    Prefer the least inferred distance, then more measured orange line.
     """
-    distance_limit = float(rules.get("duplicate_max_distance_px",3.0))
-    unique_limit = float(rules.get("duplicate_max_unique_orange_px",8.0))
-    length_limit = float(rules.get("duplicate_max_length_delta_px",8.0))
     buckets = defaultdict(list)
     for i,route in enumerate(routes,1):
         route["raw_route_id"] = f"{route['approach_id']}-raw{i}"
-        key = (route["approach_id"],tuple(route["start_point"]),
-               tuple(route["exit_ids"]),tuple(route["end_point"]))
+        key = (route["approach_id"],route["exit_ids"][-1])
         buckets[key].append((route,_route_geometry(route)))
-    kept = []
-    suppressed = []
-    for candidates in buckets.values():
-        # Prefer less inferred geometry, then more measured orange centreline.
+    kept,suppressed = [],[]
+    for (pid,eid),candidates in sorted(buckets.items()):
         candidates.sort(key=lambda item:(
-            item[1]["gap_length"],-item[1]["orange_length"],
-            item[1]["gap_count"],item[0]["raw_route_id"]))
-        representatives = []
-        for route,geom in candidates:
-            duplicate = None
-            for other,ref in representatives:
-                unique_a = sum(length for eid,length in geom["orange_edges"].items()
-                               if eid not in ref["orange_edges"])
-                unique_b = sum(length for eid,length in ref["orange_edges"].items()
-                               if eid not in geom["orange_edges"])
-                delta = abs(geom["orange_length"]+geom["gap_length"]
-                            -ref["orange_length"]-ref["gap_length"])
-                if max(unique_a,unique_b) > unique_limit or delta > length_limit:
-                    continue
-                # The entire interior trace must match in both directions.
-                d_ab = _directed_max_distance(geom["samples"],ref["samples"])
-                if d_ab > distance_limit:
-                    continue
-                d_ba = _directed_max_distance(ref["samples"],geom["samples"])
-                if d_ba > distance_limit:
-                    continue
-                duplicate = {
-                    "reason":"same_entry_exit_near_identical_geometry",
-                    "kept_raw_route_id":other["raw_route_id"],
-                    "suppressed_raw_route_id":route["raw_route_id"],
-                    "approach_id":route["approach_id"],
-                    "exit_ids":route["exit_ids"],
-                    "end_point":route["end_point"],
-                    "max_bidirectional_distance_px":round(max(d_ab,d_ba),3),
-                    "unique_orange_px":{"kept":round(unique_b,3),"suppressed":round(unique_a,3)},
-                    "interior_length_delta_px":round(delta,3),
-                    "inferred_gap_px":{"kept":round(ref["gap_length"],3),
-                                       "suppressed":round(geom["gap_length"],3)},
-                    "suppressed_route":route,
-                }
-                break
-            if duplicate is None:
-                representatives.append((route,geom))
-                kept.append(route)
-            else:
-                suppressed.append(duplicate)
+            item[1]["gap_length"],-item[1]["orange_length"],item[1]["gap_count"],
+            tuple(item[0]["start_point"]),tuple(item[0]["end_point"]),
+            tuple(item[0]["intersection_ids"]),item[0]["raw_route_id"]))
+        route,geom = candidates[0]
+        route["route_id"] = f"{pid}-{eid}"
+        route["alternative_count"] = len(candidates)-1
+        if len(candidates)>1:
+            route["review_flags"] = sorted(set(route["review_flags"]+["same_entry_exit_alternatives_review"]))
+        kept.append(route)
+        for other,other_geom in candidates[1:]:
+            suppressed.append({
+                "reason":"same_entry_exit_pair",
+                "kept_raw_route_id":route["raw_route_id"],
+                "suppressed_raw_route_id":other["raw_route_id"],
+                "approach_id":pid,"exit_ids":other["exit_ids"],
+                "end_point":other["end_point"],
+                "inferred_gap_px":{"kept":round(geom["gap_length"],3),
+                                   "suppressed":round(other_geom["gap_length"],3)},
+                "observed_orange_px":{"kept":round(geom["orange_length"],3),
+                                      "suppressed":round(other_geom["orange_length"],3)},
+                "suppressed_route":other,
+            })
     return kept,suppressed
+
+
+def _continues_direction(previous, following, max_angle):
+    """Compare travel tangents at a join; actual curved edges remain intact."""
+    before = _outward(previous,False)
+    after = _outward(following,True)
+    if before is None or after is None:
+        return True
+    return float(np.dot(before,-after)) >= math.cos(math.radians(max_angle))
 
 
 def analyze_routes(image, approach, intersection, exit_paths, point, revision, *, canvas_bounds=None, road_arrows=None):
@@ -528,6 +476,15 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision, *
     endpoint_lengths = {}
     extension_details = []
     interior_gap = float(rules.get("interior_gap_px", 14))
+    branch_gap = float(rules.get("branch_interior_gap_px",22))
+    branch_cos = math.cos(math.radians(float(rules.get("branch_min_angle_deg",35))))
+    parallel_cos = math.cos(math.radians(float(rules.get("parallel_angle_deg",25))))
+    lateral_widths = float(rules.get("parallel_lateral_widths",.8))
+    short_gap = float(rules.get("short_join_gap_px",8))
+    short_cos = float(rules.get("short_join_min_cos",.55))
+    strong_cos = float(rules.get("short_join_strong_cos",.94))
+    traversal_angle = float(rules.get("max_traversal_turn_deg",105))
+    rejected_traversal = defaultdict(int)
 
     def add_edge(a,b,geometry,role,source,kind="observed_centerline",directed=False):
         eid = len(edges)
@@ -712,6 +669,28 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision, *
                 return None
         return max(evidence,key=lambda item:item["arrow_overlap_px"])
 
+    # Only observed orange strokes can establish that another fragment lies
+    # between proposed endpoints. Inferred links never supply this evidence.
+    observed_orange = [e for e in edges.values() if e["role"] == "I"]
+
+    def intervening_orange(pa,pb,excluded):
+        origin = np.asarray(pa,dtype=float)
+        vector = np.asarray(pb,dtype=float)-origin
+        gap = float(np.linalg.norm(vector))
+        if gap <= 2*near:
+            return None
+        delta = vector/gap
+        margin = min(near,gap/4)
+        for edge in observed_orange:
+            if edge["candidate_id"] in excluded:
+                continue
+            pts = np.asarray(edge["points"],dtype=float)-origin
+            along = pts @ delta
+            across = np.abs(pts[:,0]*delta[1]-pts[:,1]*delta[0])
+            if np.any((along > margin) & (along < gap-margin) & (across <= 3)):
+                return edge["candidate_id"]
+        return None
+
     def connect(a,b,kind):
         na,nb = nodes[a],nodes[b]
         if na["candidate_id"] == nb["candidate_id"]:
@@ -734,16 +713,33 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision, *
             links[-1].update(support)
             APP_LOG.debug("[ROUTE_ARROW_JOIN] revision=%s accepted=%s",revision,links[-1])
             return
-        # A tiny orange fragment does not yield a reliable tangent. For I→E
-        # only, allow that side to be uncertain if the blue lane strongly
-        # faces the orange endpoint; the distance and phase still constrain it.
+        # Endpoint continuations must point towards one another. A short
+        # skeleton cap may have a noisy tangent, but must still face forward.
         short_orange = (kind == "I_E" and endpoint_lengths.get(a,0) < 5
-                        and cb is not None and cb >= .75)
-        if gap > near and ((not short_orange and (ca is None or ca < cos_limit))
-                           or cb is None or cb < cos_limit):
+                        and cb is not None and cb >= cos_limit
+                        and (ca is None or ca >= 0))
+        short_join = (0 < gap <= short_gap and ca is not None and cb is not None
+                      and min(ca,cb) >= short_cos and max(ca,cb) >= strong_cos)
+        if gap and not (short_orange or short_join or
+                        (ca is not None and cb is not None and min(ca,cb) >= cos_limit)):
             reject(kind,"tangent",a,nb,gap,ca,cb)
             return
+        # Parallel lane ends can be close and face the same direction but
+        # must not shift across a full lane. Compare both lateral offsets.
+        if gap and va is not None and vb is not None and abs(float(np.dot(va,vb))) >= parallel_cos:
+            lateral = max(abs(float(va[0]*(pb[1]-pa[1])-va[1]*(pb[0]-pa[0]))),
+                          abs(float(vb[0]*(pb[1]-pa[1])-vb[1]*(pb[0]-pa[0]))))
+            if lateral > min(widths[na["candidate_id"]],widths[nb["candidate_id"]])*lateral_widths:
+                reject(kind,"parallel_lane_offset",a,nb,gap,ca,cb)
+                return
+        skipped = intervening_orange(pa,pb,{na["candidate_id"],nb["candidate_id"]})
+        if skipped is not None:
+            reject(kind,"intervening_orange",a,nb,gap,ca,cb)
+            APP_LOG.log(TRACE,"[ROUTE_ANALYSIS] rejected bypass %s -> %s via %s",
+                        na["candidate_id"],nb["candidate_id"],skipped)
+            return
         register(a,b,kind,"short_orange_tangent_review" if short_orange
+                 else "short_endpoint_review" if short_join and min(ca,cb)<cos_limit
                  else "endpoint_to_endpoint",ca,cb)
 
     for a in terminals["P"]:
@@ -759,7 +755,6 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision, *
     # Examine every distinct orange edge, not just its endpoints. Insert a
     # real graph vertex at the attachment before traversing any paths.
     proposals = defaultdict(list)
-    observed_orange = [e for e in edges.values() if e["role"] == "I"]
     endpoint_pairs = set()
     for link in links:
         a,b = link["from_node"],link["to_node"]
@@ -784,7 +779,10 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision, *
                 gap = float(distances[idx])
                 kind = {"P":"P_I","I":"I_I","E":"I_E"}[role]
                 target = {"candidate_id":cid,"point":edge["points"][idx]}
-                if gap > interior_gap:
+                # Extend only orange-to-orange branch attachments, never
+                # increase the general P/E interior join tolerance.
+                limit = branch_gap if kind == "I_I" else interior_gap
+                if gap > limit:
                     reject(kind,"interior_distance",nid,target,gap)
                     continue
                 if idx == 5 or idx == len(pts)-6:
@@ -794,8 +792,20 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision, *
                         continue
                 cosine = (float(np.dot(tangent,(pts[idx]-origin)/gap))
                           if tangent is not None and gap else None)
-                if gap > near and (cosine is None or cosine < cos_limit):
+                if gap and (cosine is None or cosine < cos_limit):
                     reject(kind,"interior_tangent",nid,target,gap,cosine)
+                    continue
+                # A branch must approach the receiving orange stroke at an
+                # actual angle, not simply lie alongside a parallel lane.
+                span = min(10,idx,len(pts)-1-idx)
+                target_axis = pts[idx+span]-pts[idx-span]
+                axis_length = float(np.linalg.norm(target_axis))
+                if (not axis_length or tangent is None or
+                        abs(float(np.dot(tangent,target_axis/axis_length))) > branch_cos):
+                    reject(kind,"interior_parallel",nid,target,gap,cosine)
+                    continue
+                if intervening_orange(node["point"],target["point"],{cid,node["candidate_id"]}):
+                    reject(kind,"interior_intervening_orange",nid,target,gap,cosine)
                     continue
                 proposals[edge["edge_id"]].append((idx,nid,kind,cosine))
 
@@ -957,6 +967,24 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision, *
                         if other not in visited and
                         (node["role"] != "E" or
                          (edges[eid]["role"] == "E" and edges[eid]["candidate_id"] == node["candidate_id"]))]
+            if trail:
+                prev_eid,prev_rev = trail[-1]
+                previous = edges[prev_eid]
+                before = previous["points"][::-1] if prev_rev else previous["points"]
+                filtered = []
+                for eid,other,rev in possible:
+                    edge = edges[eid]
+                    # Two inferred links in succession skip the observed line
+                    # between them, manufacturing routes through a single node.
+                    if previous["kind"] == edge["kind"] == "inferred_gap":
+                        rejected_traversal["consecutive_inferred_gaps"] += 1
+                        continue
+                    after = edge["points"][::-1] if rev else edge["points"]
+                    if not _continues_direction(before,after,traversal_angle):
+                        rejected_traversal["reverse_direction"] += 1
+                        continue
+                    filtered.append((eid,other,rev))
+                possible = filtered
             if not possible:
                 save(nid,trail,"no_next_edge_inside_exit" if node["role"] == "E"
                      else "no_further_connection",flags)
@@ -968,16 +996,9 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision, *
         raw_connected_count = len(routes)
         routes,duplicates = _deduplicate_routes(routes,rules)
         routes.sort(key=lambda r:(r["end_point"],r["raw_route_id"]))
-        destinations = defaultdict(int)
         for r in routes:
-            destinations[r["exit_ids"][-1]] += 1
-        destination_index = defaultdict(int)
-        for r in routes:
-            exit_id = r["exit_ids"][-1]
-            destination_index[exit_id] += 1
-            base = f"{pid}-{exit_id}"
-            r["route_id"] = (f"{base}-{destination_index[exit_id]}"
-                             if destinations[exit_id] > 1 else base)
+            # Identity was assigned once per pair by _deduplicate_routes.
+            # Never append an internal branch suffix to a completed route.
             if truncated:
                 r["review_flags"] = sorted(set(r["review_flags"]+["search_truncated"]))
             APP_LOG.debug("[ROUTE_ANALYSIS] revision=%s route=%s status=%s P=%s I=%s E=%s exit_terminal_reached=%s end=%s reason=%s flags=%s",
@@ -1005,6 +1026,7 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision, *
                                  "status":"search_truncated" if truncated else "candidate" if routes else "incomplete" if incomplete_count else "no_centerline"})
         all_routes.extend(routes)
         APP_LOG.debug("[ROUTE_ANALYSIS] revision=%s approach_summary=%s",revision,approach_results[-1])
+    APP_LOG.debug("[ROUTE_ANALYSIS] revision=%s rejected_traversal=%s",revision,dict(rejected_traversal))
     APP_LOG.debug("[ROUTE_ANALYSIS] revision=%s geometry_issues=%s",revision,issues)
     truncated_count = sum(bool(a["search_truncated"]) for a in approach_results)
     APP_LOG.info("[ROUTE_ANALYSIS] revision=%s approaches=%d connected=%d incomplete=%d duplicates=%d",
@@ -1013,7 +1035,7 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision, *
     if truncated_count or issues:
         APP_LOG.warning("[ROUTE_ANALYSIS] revision=%s truncated_approaches=%d geometry_issues=%d",
                         revision,truncated_count,len(issues))
-    return {"method":"skeleton_all_simple_paths_v6_arrow_occlusion","rules":rules,
+    return {"method":"skeleton_guarded_unique_entry_exit_v7","rules":rules,
             "status":"candidate_needs_review" if all_routes else "insufficient_evidence",
             "route_count":len(all_routes),
             "connected_count":sum(r["status"]=="connected_candidate" for r in all_routes),
@@ -1025,6 +1047,7 @@ def analyze_routes(image, approach, intersection, exit_paths, point, revision, *
             "incomplete_count":sum(a["incomplete_count"] for a in approach_results),
             "graph":{"nodes":list(nodes.values()),"edges":[e for e in edges.values() if not e.get("superseded")]},
             "rejected_link_counts":dict(rejected),"rejected_link_samples":dict(rejected_samples),
+            "rejected_traversal_counts":dict(rejected_traversal),
             "geometry_issues":issues,"component_extensions":extension_details,
             "limitations":["2d_crossings_not_proven_connections","interior_links_are_hypotheses",
-                           "orange_candidate_roi_limits","visible_extent_only","p_e_spine_longest_geodesic","p_fragments_bridged_only_at_detected_arrows","extended_p_i_joins_require_arrow_evidence","other_p_e_gaps_not_bridged","near_identical_route_dedup_is_heuristic"]}
+                           "orange_candidate_roi_limits","visible_extent_only","p_e_spine_longest_geodesic","p_fragments_bridged_only_at_detected_arrows","extended_p_i_joins_require_arrow_evidence","other_p_e_gaps_not_bridged","same_entry_exit_representative_is_heuristic","branch_interior_geometry_requires_review"]}
