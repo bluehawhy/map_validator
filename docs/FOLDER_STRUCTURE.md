@@ -2,55 +2,40 @@
 
 ## 현재 구조의 역할
 
-```text
+ ```text
 map_validator/
-├── UI/                         # Windows 제어창 (PyQt6)
-│   ├── __main__.py              # python main.py 진입점
-│   ├── app.py                   # UI 구성과 화면 전환
-│   ├── ...                      # 위젯, 작업 스레드, UI 보조 코드
-│   └── run_ui.bat               # Windows 실행 배치 파일
-├── map_validator/               # 재사용 가능한 검수 엔진
-│   ├── __main__.py              # python main.py --cli 진입점
-│   ├── cli.py                   # 명령행 옵션과 실행 흐름
-│   ├── windows.py               # 창 탐색, 입력, 캡처
-│   ├── road_analysis.py         # 로드뷰 도로 영역 분할
-│   ├── road_shape.py            # 로드뷰 도로 중심 경로 형상 추정
-│   ├── line_geometry.py         # 입력툴 색상 선형 추출·대조 후보 계산
-│   ├── saved_analysis.py        # 기존 형식 이미지 비교(호환용)
-│   ├── stage_types.py           # 진입 전·좌·직·우 단계와 검수 필드
-│   ├── staged_capture.py        # 단계별 사진 쌍·재촬영 버전·manifest
-│   ├── input_features.py        # HD_3D Tool의 기대값 후보
-│   ├── roadview_features.py     # 도로/건물 및 노면표시 후보
-│   ├── stop_line.py             # 시안색 가로 정지선 / 단독 흰색 정지선 비교 근거
-│   ├── road_scores.py           # 진입 전·후 여섯 방향 도로 점수와 JSON/CSV
-│   ├── staged_compare.py        # 4단계 비교·근거 이미지·JSON
-│   └── wgc_capture.py           # 두 창 공용 비활성 캡처
-├── docs/                        # 프로젝트/개발 문서
-│   ├── PROJECT_CONCEPT.md       # 목적, 사용자 흐름, 범위
-│   ├── PROJECT_GUIDELINES.md    # 모든 작업 전 확인할 지침
-│   ├── INTERSECTION_REVIEW_DESIGN.md # 4단계 UI·데이터 명세
-│   ├── REQUIREMENTS.md          # 요구사항과 결과 해석 기준
-│   ├── ARCHITECTURE.md          # 구성요소와 데이터 흐름
-│   ├── FOLDER_STRUCTURE.md      # 폴더별 책임
-│   ├── ROADMAP.md               # 단계별 개발 계획
-│   └── UI.md                    # UI 설치와 조작 안내
-├── assets/                      # 배포 가능한 비민감 정적 리소스
-├── config.example.yaml          # 로컬 설정 예시
-├── config.yaml                  # 개인 설정 (Git 제외)
-├── results/                     # 검수별 캡처/보고서 (Git 제외)
-├── requirements.txt             # 공통 의존성
-├── requirements-ui.txt          # UI 의존성
-├── requirements-ai.txt          # 선택 AI 의존성
-├── AGENTS.md                    # AI 개발 작업용 필수 지침
+├── main.py
+├── src/                   # 기능별 핵심 모듈
+├── ui/                    # 소문자 UI 패키지
+│   ├── screens/
+│   ├── dialogs/
+│   ├── widgets/
+│   ├── controllers/
+│   ├── resources/
+│   └── run_ui.bat
+├── tests/                 # 기능별 회귀 테스트
+├── .github/workflows/
+│   └── test_all.yml
+├── docs/
+├── assets/
+├── config.example.yaml
+├── config.yaml            # Git 제외
+├── results/               # Git 제외
+├── logs/                  # Git 제외
+├── requirements.txt
+├── requirements-ui.txt
+├── requirements-ai.txt
+├── requirements-test.txt
+├── AGENTS.md
 └── README.md
 ```
 
-실제 파일명이 추가·변경되면 이 문서도 함께 갱신한다. 위 구조에서 `...`는 저장소 내부의 구체적인 UI 모듈을 의미하며, 민감한 템플릿 이미지나 실무 캡처를 보관하는 공개 폴더가 아니다.
+실제 파일명이 추가·변경되면 이 문서도 함께 갱신한다. 민감한 템플릿 이미지나 실무 캡처를 보관하는 공개 폴더가 아니다.
 
 ## 책임 분리
 
-- **UI/**: 입력 폼, 작업 버튼, 진행 상태와 로그 표시, UI 이벤트를 엔진에 전달한다. AI 추론과 Windows 자동화 구현을 중복해서 갖지 않는다.
-- **map_validator/**: GUI와 CLI가 함께 쓰는 창 제어, 이동, 캡처, 분석, 보고서 생성을 맡는다.
+- **ui/**: 입력 폼, 작업 버튼, 진행 상태와 로그 표시, UI 이벤트를 엔진에 전달한다. AI 추론과 Windows 자동화 구현을 중복해서 갖지 않는다.
+- **src/**: GUI와 CLI가 함께 쓰는 창 제어, 이동, 캡처, 분석, 보고서 생성을 맡는다.
 - **docs/**: 사용 목적, 실행 조건, 검수 기준, 설계 이유를 기록한다.
 - **assets/**: 공개해도 되는 예시·기본 이미지 리소스만 둔다. 실제 업무 프로그램 캡처나 사용자별 버튼 템플릿은 제외한다.
 - **results/**: 검수 ID별 원본과 분석 산출물을 로컬에 저장한다. Git에 커밋하지 않는다.
@@ -382,3 +367,6 @@ map_validator/                 # 저장소 루트
 - 기존 결과 폴더, `config.yaml`, `assets/`, `logs/`는 이동하지 않는다. 색상 설정 JSON은 해당 검출 모듈 옆, QSS는 ui/resources에 둔다.
 - Windows에서 기존 대문자 UI 폴더가 남으면 Git의 대소문자 처리 영향을 받을 수 있다. 로컬 변경 및 config.yaml/결과를 먼저 보존하고 새 경로가 정상 체크아웃됐는지 확인한다.
 - 테스트 실행: `python -m unittest discover -s tests -t . -v`. 합성 이미지/임시 폴더 기반이며 WGC, 실제 업무 창 제어, AI 모델 다운로드는 테스트에서 수행하지 않는다. PyQt6 미설치 시 UI 위젯 import 테스트는 건너뛴다.
+
+
+서버 테스트 워크플로와 테스트 전용 의존성은 각각 `.github/workflows/test_all.yml`, `requirements-test.txt`에 둔다. 자세한 실행은 README의 Bluewaikiki Server 테스트 작업을 참고한다.

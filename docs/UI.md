@@ -21,7 +21,7 @@ python main.py
 
 기존 설치 환경에서 업데이트할 때도 **`python -m pip install -r requirements-ui.txt`를 다시 실행**해 주세요. 입력도구와 로드뷰 모두 `windows-capture>=2.0.1`을 통한 WGC(Windows Graphics Capture)로 촬영합니다.
 
-또는 `UI\run_ui.bat`을 실행합니다. 실행할 때 `config.yaml`에 없는 항목만 `config.example.yaml`에서 추가하고, 기존에 들어 있는 항목과 값은 그대로 유지한 뒤 UI를 엽니다. `config.yaml`이 없으면 예제 설정으로 새로 만듭니다.
+또는 `ui\run_ui.bat`을 실행합니다. 실행할 때 `config.yaml`에 없는 항목만 `config.example.yaml`에서 추가하고, 기존에 들어 있는 항목과 값은 그대로 유지한 뒤 UI를 엽니다. `config.yaml`이 없으면 예제 설정으로 새로 만듭니다.
 
 ## 앱 로그
 

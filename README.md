@@ -44,7 +44,7 @@ Python 3.11이 꼭 필요한 것은 아닙니다. 설치된 호환 버전으로 
 python main.py
 ```
 
-또는 `UI\run_ui.bat`을 실행합니다. UI에는 **진입 전 촬영 / 진입 후 좌 촬영 / 진입 후 직 촬영 / 진입 후 우 촬영**, **촬영본 분석 / 분석 중지**가 있습니다. 네 방향 모두 사용자가 화면을 직접 맞춘 뒤 촬영하며 **도로가 없어도 사진을 남깁니다**. 사진은 `captures/<stage>/`, 이력은 `staged_capture.json`, 분석 결과는 `staged_analysis.json`과 `overlays/`에 저장됩니다. 기존 원본과 `result.json`은 보존합니다. AI 기능 사용 시 `requirements-ai.txt` 설치가 필요합니다. 자세한 내용은 [UI 안내](docs/UI.md)를 참고하세요.
+또는 `ui\run_ui.bat`을 실행합니다. UI에는 **진입 전 촬영 / 진입 후 좌 촬영 / 진입 후 직 촬영 / 진입 후 우 촬영**, **촬영본 분석 / 분석 중지**가 있습니다. 네 방향 모두 사용자가 화면을 직접 맞춘 뒤 촬영하며 **도로가 없어도 사진을 남깁니다**. 사진은 `captures/<stage>/`, 이력은 `staged_capture.json`, 분석 결과는 `staged_analysis.json`과 `overlays/`에 저장됩니다. 기존 원본과 `result.json`은 보존합니다. AI 기능 사용 시 `requirements-ai.txt` 설치가 필요합니다. 자세한 내용은 [UI 안내](docs/UI.md)를 참고하세요.
 
 ## 교차로별 방향 스코어 데이터
 
@@ -128,3 +128,11 @@ python -m unittest discover -s tests -t . -v
 `main.py`가 실행 진입점이며, 기능 코드는 `src/`, 화면/위젯/컨트롤러는 `ui/`, 테스트는 `tests/` 하위 기능별 폴더에 배치합니다. [전체 구조](docs/ARCHITECTURE.md#현재-소스-구조-2026-12-04)
 
 기존 경로 테스트 8개와 색상, 로그, 구조/import, 검수 비교, 파일 이력, UI 위젯 import 테스트를 포함합니다. 저장소 루트에서 `python -m unittest discover -s tests -t . -v`로 실행합니다. 테스트 코드 작성과 실행은 별도 요청 범위에 따릅니다. 기존 Windows 촬영/분석 결과는 그대로 보존합니다.
+
+
+## Bluewaikiki Server 테스트 작업
+
+- `.github/workflows/test_all.yml`의 `Test All · Map Validator regression tests`를 수동 실행한다. `BW_ACTION_TYPE: test`, Ubuntu/Python 3.12 작업이며 배포, Windows 창 조작, 모델 다운로드를 하지 않는다.
+- 서버의 메인 액션은 `DASHBOARD_SOURCE_ROOT`(기본 `~/source`) 아래 Git 저장소를 검색한다. Map Validator 저장소가 없으면 먼저 해당 폴더에 clone하고 대시보드 메인 액션에서 워크플로 새로고침을 실행한다. 이미 등록된 프로젝트 액션을 사용하는 경우에는 연결된 GitHub 브랜치의 목록을 새로고침한다.
+- `requirements-test.txt`는 Linux/Windows에서 사용할 수 있는 테스트 전용 의존성이다. Windows 전용 캡처 패키지와 AI 모델은 설치하지 않는다. 서버에서는 OpenCV headless와 Qt 위젯 import만 검증하며 실제 Windows UI/WGC 동작은 별도 현장 검증 대상이다.
+- 워크플로는 격리 작업 폴더의 `.test-site`에 의존성을 설치한 후 `python -m unittest discover -s tests -t . -v`를 수행한다. 테스트 실패 시 작업도 실패한다. 테스트 등록 자체는 실행을 의미하지 않는다.

@@ -53,3 +53,6 @@ Desktop.ini
 
 # Locally captured button template (may reveal proprietary software)
 assets/open_roadview.png
+
+# Isolated dashboard test dependencies
+.test-site/

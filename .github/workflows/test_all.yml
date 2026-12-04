@@ -1,0 +1,34 @@
+name: Test All
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  BW_ACTION_TYPE: test
+  BW_ACTION_GROUP: "00"
+  BW_ACTION_ORDER: "00"
+  BW_ACTION_GROUP_NAME: "Core"
+
+jobs:
+  all_tests:
+    name: Map Validator regression tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install isolated test dependencies
+        run: python -m pip install --disable-pip-version-check --target .test-site -r requirements-test.txt
+      - name: Run all feature regression tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PYTHONPATH="$PWD/.test-site${PYTHONPATH:+:$PYTHONPATH}"
+          export QT_QPA_PLATFORM=offscreen
+          export MAP_VALIDATOR_LOG_LEVEL=INFO
+          python -m unittest discover -s tests -t . -v
