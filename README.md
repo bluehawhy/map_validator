@@ -136,3 +136,8 @@ python -m unittest discover -s tests -t . -v
 - 서버의 메인 액션은 `DASHBOARD_SOURCE_ROOT`(기본 `~/source`) 아래 Git 저장소를 검색한다. Map Validator 저장소가 없으면 먼저 해당 폴더에 clone하고 대시보드 메인 액션에서 워크플로 새로고침을 실행한다. 이미 등록된 프로젝트 액션을 사용하는 경우에는 연결된 GitHub 브랜치의 목록을 새로고침한다.
 - `requirements-test.txt`는 Linux/Windows에서 사용할 수 있는 테스트 전용 의존성이다. Windows 전용 캡처 패키지와 AI 모델은 설치하지 않는다. 서버에서는 OpenCV headless와 Qt 위젯 import만 검증하며 실제 Windows UI/WGC 동작은 별도 현장 검증 대상이다.
 - 워크플로는 격리 작업 폴더의 `.test-site`에 의존성을 설치한 후 `python -m unittest discover -s tests -t . -v`를 수행한다. 테스트 실패 시 작업도 실패한다. 테스트 등록 자체는 실행을 의미하지 않는다.
+
+
+### 외곽 연결·초록색 가림 회귀 테스트
+
+`tests/analysis/test_route_region_join.py`에 합성 이미지 기반 테스트 7개를 추가한다. 끝점 외곽 접촉 및 인접, 직진·우회전 동시 연결, 가림 근거 부족(누락·부분·다른 RGB·축 이탈), 가림 최대 거리 초과, 초록색 단독 경로 생성 금지, 평행 차로 오연결 방지를 검증한다. 각 분석에서 원본 이미지 불변도 확인한다. 실제 업무 캡처를 저장소에 넣지 않는다. 기존 `Test All` 자동 탐색 대상이며, 개별 실행은 `python -m unittest tests.analysis.test_route_region_join -v`이다. 테스트 실행 결과는 별도 확인한다.
