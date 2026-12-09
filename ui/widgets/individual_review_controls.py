@@ -206,6 +206,7 @@ class IndividualReviewControls(QWidget):
         hint = QLabel("Ctrl + 마우스 휠: 확대/축소  |  휠: 스크롤  |  드래그: 이동  |")
         toolbar.addWidget(hint)
         copy_button = QPushButton("복사하기")
+        copy_button.setFixedWidth(280)
         copy_button.setToolTip("근거 이미지 창 전체를 스크린샷으로 클립보드에 복사합니다.")
         toolbar.addWidget(copy_button)
         copy_button.clicked.connect(lambda: self._copy_evidence_window(dialog, copy_button))
