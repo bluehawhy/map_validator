@@ -9,7 +9,7 @@ from src.storage.individual_capture_index import (
 from ui.widgets.evidence_layers import EvidenceLayers
 
 from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtGui import QPainter, QPixmap
+from PyQt6.QtGui import QGuiApplication, QPainter, QPixmap
 from PyQt6.QtWidgets import (
     QComboBox, QDialog, QGraphicsScene, QGraphicsView, QHBoxLayout, QLabel, QPushButton,
     QSizePolicy, QTextEdit, QVBoxLayout, QWidget,
@@ -202,8 +202,14 @@ class IndividualReviewControls(QWidget):
         dialog.setWindowTitle(f"근거 이미지 · {path.name}")
         dialog.resize(1300, 780)
         dialog_layout = QVBoxLayout(dialog)
-        hint = QLabel("Ctrl + 마우스 휠: 확대/축소  |  휠: 스크롤  |  드래그: 이동")
-        dialog_layout.addWidget(hint)
+        toolbar = QHBoxLayout()
+        hint = QLabel("Ctrl + 마우스 휠: 확대/축소  |  휠: 스크롤  |  드래그: 이동  |")
+        toolbar.addWidget(hint)
+        copy_button = QPushButton("복사하기")
+        copy_button.setToolTip("근거 이미지 창 전체를 스크린샷으로 클립보드에 복사합니다.")
+        toolbar.addWidget(copy_button)
+        copy_button.clicked.connect(lambda: self._copy_evidence_window(dialog, copy_button))
+        dialog_layout.addLayout(toolbar)
         viewer = ZoomEvidenceView(pixmap, dialog)
         content = QHBoxLayout()
         content.addWidget(viewer, 1)
@@ -217,3 +223,15 @@ class IndividualReviewControls(QWidget):
         close.clicked.connect(dialog.accept)
         dialog_layout.addWidget(close)
         dialog.exec()
+
+    @staticmethod
+    def _copy_evidence_window(dialog: QDialog, button: QPushButton) -> None:
+        """Copy the complete visible evidence dialog window to the clipboard."""
+        window_handle = dialog.windowHandle()
+        screen = window_handle.screen() if window_handle is not None else dialog.screen()
+        screenshot = screen.grabWindow(int(dialog.winId())) if screen is not None else QPixmap()
+        if screenshot.isNull():
+            button.setText("복사 실패")
+            return
+        QGuiApplication.clipboard().setPixmap(screenshot)
+        button.setText("복사됨")
