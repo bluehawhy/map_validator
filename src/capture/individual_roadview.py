@@ -15,13 +15,14 @@ import cv2
 import numpy as np
 
 from src.analysis.findings import unknown
-from src.analysis.roadview import colored_guidance, guidance_line, lane_arrows, lane_count, road_presence
+from src.analysis.roadview import (
+    colored_guidance, guidance_line, lane_arrows, lane_count, road_presence, stop_line,
+)
 from src.storage.individual_capture_index import (
     analysis_report_path, capture_directory, list_individual_capture_files,
     list_legacy_capture_files, require_capture_file,
 )
 from src.review.stage_types import validate_case_id
-from src.geometry.stop_line import detect_roadview_stop_line
 
 APP_LOG = logging.getLogger("map_validator." + __name__.removeprefix("src."))
 
@@ -93,7 +94,9 @@ def analyze_roadview(folder: Path, case_id: str, revision: int, *,
     progress("도로 선형 분석: 정지선·노면표시 후보")
     observed = {
         "road_exists": road_presence.detect_road_presence(road, building),
-        "stop_line": detect_roadview_stop_line(image, road, image.copy(), threshold=stop_line_threshold),
+        "stop_line": stop_line.detect_stop_line(
+            image, road, image.copy(), stage="before", threshold=stop_line_threshold
+        ),
         "center_line": unknown("실도로 중앙선 구분 기준은 아직 검증되지 않았습니다."),
         "white_marking_candidates": unknown("실도로 흰선 그룹 검출은 아직 연결되지 않았습니다."),
         "lane_count": lane_count.detect_lane_count("before"),

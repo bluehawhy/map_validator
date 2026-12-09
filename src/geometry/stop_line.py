@@ -89,7 +89,7 @@ def detect_input_stop_line(image: np.ndarray, overlay: np.ndarray) -> dict:
 
 def detect_roadview_stop_line(
     image: np.ndarray, road_mask: np.ndarray, overlay: np.ndarray,
-    threshold: float = .68,
+    threshold: float = .68, *, search_roi: bool = True,
 ) -> dict:
     """Exclude crosswalk patterns and search for a distinct solid white bar.
 
@@ -98,6 +98,7 @@ def detect_roadview_stop_line(
     """
     if not 0.35 <= threshold <= 0.95:
         raise ValueError("로드뷰 정지선 threshold는 0.35~0.95 범위여야 합니다.")
+    method = "isolated_white_stopline_v1" if search_roi else "full_frame_white_stopline_v2"
     h, w = image.shape[:2]
     if image.ndim != 3 or road_mask.shape != (h, w):
         raise ValueError("로드뷰/도로 마스크 이미지 형식이 잘못됐습니다.")
@@ -108,10 +109,20 @@ def detect_roadview_stop_line(
     yellow = cv2.inRange(hsv, (9, 65, 110), (43, 255, 255))
     paint = cv2.bitwise_or(white, yellow)
 
-    x0, x1 = int(w * .13), int(w * .87)
-    y0, y1 = int(h * .40), int(h * .89)
+    if search_roi:
+        x0, x1 = int(w * .13), int(w * .87)
+        y0, y1 = int(h * .40), int(h * .89)
+        min_line_fraction = .19
+        min_paint_fraction = .13
+    else:
+        # Search the full frame so that a distant stop line is not clipped
+        # out. Shorter segments are allowed; road-mask context and crosswalk
+        # rejection still filter unrelated white markings.
+        x0, y0, x1, y1 = 0, 0, w, h
+        min_line_fraction = .045
+        min_paint_fraction = .035
     if y1 <= y0 or x1 <= x0:
-        return _finding(None, None, "isolated_white_stopline_v1",
+        return _finding(None, None, method,
                         "로드뷰가 너무 작아 정지선 영역을 확인할 수 없습니다.")
     # Road semantic mask can omit the painted line itself; a modest dilation
     # allows markings surrounded by actual road without including buildings.
@@ -120,20 +131,23 @@ def detect_roadview_stop_line(
     )
     candidate_mask = cv2.bitwise_and(white, white, mask=road_context)
     crop = candidate_mask[y0:y1, x0:x1]
-    segments = _horizontal_lines(crop, w, .19)
+    segments = _horizontal_lines(crop, w, min_line_fraction)
     road_zone = road_mask[int(h * .55):int(h * .83), int(w * .28):int(w * .72)]
     visible_road = float(np.mean(road_zone > 0)) if road_zone.size else 0.0
 
     # Find repeated transverse paint marks, the signature of a crosswalk.
     paint_crop = paint[y0:y1, x0:x1]
-    lines_of_paint = _horizontal_lines(paint_crop, w, .13)
+    lines_of_paint = _horizontal_lines(paint_crop, w, min_paint_fraction)
     diagnostics = {
-        "roi": [x0, y0, x1, y1],
+        "search_mode": "stop_line_roi" if search_roi else "full_frame_without_stop_line_roi",
+        "min_line_length_fraction": min_line_fraction,
         "visible_road_ratio": round(visible_road, 4),
         "threshold": threshold,
         "white_line_candidate_count": len(segments),
         "paint_line_candidate_count": len(lines_of_paint),
     }
+    if search_roi:
+        diagnostics["roi"] = [x0, y0, x1, y1]
     candidates = []
     rejected_crosswalk = 0
     for x1c, y1c, x2c, y2c in segments:
@@ -183,13 +197,13 @@ def detect_roadview_stop_line(
                         cv2.FONT_HERSHEY_SIMPLEX, .48, (0, 255, 255), 2, cv2.LINE_AA)
             diagnostics["decision_blockers"] = []
             return _finding(
-                True, confidence, "isolated_white_stopline_v1",
+                True, confidence, method,
                 "횡단보도 반복 무늬와 분리된 흰색 가로 정지선 후보가 검출됐습니다.",
                 endpoints=[list(p1), list(p2)], **diagnostics,
             )
         diagnostics["decision_blockers"] = ["isolated_line_score_below_threshold"]
         return _finding(
-            None, confidence, "isolated_white_stopline_v1",
+            None, confidence, method,
             "단독 흰색 가로선 후보가 있지만 판정 기준 점수에 미달했습니다.",
             **diagnostics,
         )
@@ -209,7 +223,7 @@ def detect_roadview_stop_line(
     diagnostics["decision_blockers"] = blockers
     if not blockers:
         return _finding(
-            False, absence_confidence, "isolated_white_stopline_v1",
+            False, absence_confidence, method,
             "전방 도로는 보이지만 정지선 및 횡단보도 가로 표식이 검출되지 않았습니다.",
             **diagnostics,
         )
@@ -229,6 +243,6 @@ def detect_roadview_stop_line(
             "정지선이 없다고 확정할 수 없습니다."
         )
     return _finding(
-        None, None, "isolated_white_stopline_v1",
+        None, None, method,
         reason, **diagnostics,
     )
